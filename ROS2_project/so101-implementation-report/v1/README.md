@@ -19,9 +19,21 @@
 - 올리는 쪽은 누가 읽는지 모른다 → 드라이버를 가짜로 바꿔도 다른 노드는 그대로 동작한다.
 - 모든 노드가 1초에 50번 최신 값을 올리고, 0.3초 동안 새 값이 없으면 멈춘다.
 
+**전체 데이터 흐름** (`[ ]` = 토픽, 안의 글 = 실리는 데이터)
+
+```
+키보드 → ① 입력 ─[move_cmd: 이동 방향]────────→ ② 위치 제어 ─[arm_target: 팔 각도]─→ ③ 손목, ④ 통합
+                ─[tilt_cmd: 기울기]───────────→ ③ 손목 ───────[wrist_flex_target: 손목 각]→ ④ 통합
+                ─[roll_cmd, gripper_cmd]──────→ ③ 회전·그리퍼 ─[roll_target, gripper_target]→ ④ 통합
+④ 통합 ─[joint_command: 관절 6개]→ ⑤ 드라이버 → 모터
+⑤ 드라이버 ─[joint_states: 현재 각도]→ ②, ③ (시작할 때 현재 자세에 맞춤)          ← 피드백
+```
+
 ---
 
 ## ① 입력 — 키를 방향 명령으로
+
+> 키보드 → **보냄** `move_cmd`(이동 방향) · `tilt_cmd`(기울기) · `roll_cmd`(회전) · `gripper_cmd`(그리퍼)
 
 ![입력](images/sim_keyboard.gif)
 
@@ -36,6 +48,8 @@ c.move_x = axis(k.w, k.s);   // W +1 / S -1
 ---
 
 ## ② 위치 제어 — 역기구학
+
+> **받음** `move_cmd`(이동 방향), `joint_states`(현재 각도) → **보냄** `arm_target`(몸통·어깨·팔꿈치 각도)
 
 ![위치 제어](images/sim_ik.gif)
 
@@ -53,6 +67,8 @@ const double elbow = -std::acos(c);                                // 팔꿈치 
 
 ## ③ 손목 — 기울기 유지
 
+> **받음** `tilt_cmd`(기울기), `arm_target`(어깨·팔꿈치) → **보냄** `wrist_flex_target`(손목 각도)
+
 ![기울기 유지](images/sim_wrist.gif)
 
 - 유지 **ON**: 팔이 움직여도 손 기울기 그대로. **T** 로 끄면 같이 돌아간다.
@@ -68,6 +84,8 @@ flex_ = limits_.clamp(WRIST_FLEX, tilt_ - arm_sum_);   // 손목 = 기울기 −
 
 ## ③ 손목 회전 · 그리퍼
 
+> **받음** `roll_cmd`, `gripper_cmd` → **보냄** `roll_target`(회전 각도), `gripper_target`(열림 0~100)
+
 ![회전·그리퍼](images/sim_direct.gif)
 
 - 누르는 동안 일정한 속도로 각도를 더한다.
@@ -80,6 +98,8 @@ gripper_ = limits_.clamp(GRIPPER, gripper_ + dir * gripper_speed_ * dt_);
 ---
 
 ## ④ 통합·안전 — 여러 입력을 하나로
+
+> **받음** `arm_target`, `wrist_flex_target`, `roll_target`, `gripper_target` → **보냄** `joint_command`(관절 6개)
 
 ![동시 입력](images/sim_merge.gif)
 
@@ -96,6 +116,8 @@ command_[j] += std::clamp(target[j] - command_[j], -max_step, max_step);  // 속
 
 ## ⑤ 드라이버 — 계산용 각도 ↔ 모터 각도
 
+> **받음** `joint_command`(관절 6개) → 모터에 쓰기 / 모터에서 읽기 → **보냄** `joint_states`(현재 각도)
+
 - 모터 각도와 계산용 각도는 0점·방향이 다르다 → **기준 자세**에서 잰 값으로 변환.
 - 가상 모드에서는 모터 대신 받은 명령을 그대로 돌려준다 (위 영상들).
 
@@ -107,6 +129,8 @@ model = home_model[i] + sign[i] * radians(motor_deg - home_deg[i])   # 기준 + 
 ---
 
 ## 추가 — 바닥 닿음 감지
+
+> ② 위치 제어 안에서 동작: `joint_states`(실제 각도)와 내가 보낸 목표를 비교 → `arm_target` 높이를 조정
 
 ![바닥 닿음](images/sim_floor.gif)
 
