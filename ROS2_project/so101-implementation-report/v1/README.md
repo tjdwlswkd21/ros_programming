@@ -24,12 +24,36 @@
 
 ---
 
-## 3. ① 입력
+## 3. ① 입력 — 키를 방향 명령으로
 
-![keyboard_node](images/node_keyboard.png)
+**어떻게:** 1초에 50번 키를 확인 → 눌린 키를 **+1 / 0 / −1**로 바꿈 → 다른 노드로 보냄
 
-- 키를 **+1 / 0 / −1 방향 명령**으로 바꿔 보낸다. 누르는 동안만 움직인다.
-- 창 선택이 풀리면 정지.
+```cpp
+// 창이 닫힐 때까지 1초에 50번 반복
+while (rclcpp::ok() && !glfwWindowShouldClose(win)) {
+  const KeyState k = read_keys(win);   // 1. 키 상태 읽기 (눌림 / 안 눌림)
+  const Commands c = interpret(k);     // 2. 키 → 방향 명령 (+1 / 0 / -1)
+  publish(c);                          // 3. 다른 노드로 보내기
+  rate.sleep();                        // 0.02초 쉬기
+}
+publish(Commands{});                   // 끝날 때: 전부 0 = 정지 명령
+```
+
+```cpp
+// 두 키를 방향 하나로:  W만 → +1,  S만 → -1,  둘 다 / 없음 → 0
+int axis(bool plus, bool minus) {return (plus ? 1 : 0) - (minus ? 1 : 0);}
+
+c.move_x = axis(k.w, k.s);       // 앞 / 뒤
+c.move_y = axis(k.a, k.d);       // 왼쪽 / 오른쪽
+c.move_z = axis(k.up, k.down);   // 위 / 아래
+```
+
+```cpp
+// 안전: 키 입력 창이 선택돼 있지 않으면 → 아무 키도 안 눌린 것으로 → 로봇 정지
+if (!k.focused) {
+  return k;
+}
+```
 
 ---
 
