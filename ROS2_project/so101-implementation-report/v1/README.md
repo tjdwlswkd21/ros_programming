@@ -26,33 +26,41 @@
 
 ## 3. ① 입력 — 키를 방향 명령으로
 
-**어떻게:** 1초에 50번 키를 확인 → 눌린 키를 **+1 / 0 / −1**로 바꿈 → 다른 노드로 보냄
+![keyboard_node](images/block_keyboard.png)
 
+**1 키 읽기** — `read_keys()`
 ```cpp
-// 창이 닫힐 때까지 1초에 50번 반복
-while (rclcpp::ok() && !glfwWindowShouldClose(win)) {
-  const KeyState k = read_keys(win);   // 1. 키 상태 읽기 (눌림 / 안 눌림)
-  const Commands c = interpret(k);     // 2. 키 → 방향 명령 (+1 / 0 / -1)
-  publish(c);                          // 3. 다른 노드로 보내기
-  rate.sleep();                        // 0.02초 쉬기
+if (!k.focused) {
+  return k;                    // 키 입력 창이 선택 안 됨 → 전부 "안 눌림" → 로봇 정지
 }
-publish(Commands{});                   // 끝날 때: 전부 0 = 정지 명령
+k.w = down(GLFW_KEY_W);        // W 키 눌림(true) / 안 눌림(false)
+k.s = down(GLFW_KEY_S);        // ... 키마다 같은 방식
 ```
 
+**2 방향으로** — `axis()`
 ```cpp
-// 두 키를 방향 하나로:  W만 → +1,  S만 → -1,  둘 다 / 없음 → 0
 int axis(bool plus, bool minus) {return (plus ? 1 : 0) - (minus ? 1 : 0);}
-
+//                                       W만 → 1-0 = +1,  S만 → 0-1 = -1,  둘 다·없음 → 0
 c.move_x = axis(k.w, k.s);       // 앞 / 뒤
 c.move_y = axis(k.a, k.d);       // 왼쪽 / 오른쪽
 c.move_z = axis(k.up, k.down);   // 위 / 아래
 ```
 
+**3 보내기** — `publish()`
 ```cpp
-// 안전: 키 입력 창이 선택돼 있지 않으면 → 아무 키도 안 눌린 것으로 → 로봇 정지
-if (!k.focused) {
-  return k;
+move.x = c.move_x;  move.y = c.move_y;  move.z = c.move_z;
+move_pub_->publish(move);        // 이동 방향 토픽으로 보냄 (기울기·회전·그리퍼도 같은 방식)
+```
+
+**1 → 2 → 3 반복, 4 끝날 때 정지** — `run()`
+```cpp
+while (rclcpp::ok() && !glfwWindowShouldClose(win)) {   // 창이 닫힐 때까지
+  const KeyState k = read_keys(win);                     // 1
+  const Commands c = interpret(k);                       // 2
+  publish(c);                                            // 3
+  rate.sleep();                                          // 0.02초 쉬기 → 1초에 50번
 }
+publish(Commands{});                                     // 4  전부 0 = 정지 명령
 ```
 
 ---
