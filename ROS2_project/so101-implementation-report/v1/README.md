@@ -21,33 +21,15 @@
 - 올리는 쪽은 누가 읽는지 모른다 → 드라이버를 가짜로 바꿔도 다른 노드는 그대로 동작한다.
 - 모든 노드가 1초에 50번 최신 값을 올리고, ②③ 노드는 0.3초 동안 새 명령이 없으면 그 동작을 멈춘다.
 
-**전체 데이터 흐름** — 노드 7개, 토픽 13개 전부 (`[ ]` = 토픽: 실리는 데이터)
+## 전체 데이터 흐름
 
-```
-키보드 → ① 입력 ─[move_cmd: 이동 방향 x,y,z]──────────→ ② 위치 제어
-                ─[tilt_cmd: 기울기 방향, 유지 ON/OFF]──→ ③ 손목
-                ─[roll_cmd: 회전 방향]─────────────────→ ③ 회전·그리퍼
-                ─[gripper_cmd: 그리퍼 방향]────────────→ ③ 회전·그리퍼
-
-② 위치 제어   ─[arm_target: 몸통·어깨·팔꿈치 각도]──→ ③ 손목, ④ 통합
-③ 손목        ─[wrist_flex_target: 손목 각도]───────→ ④ 통합, ② 위치 제어(바닥 감지용)
-③ 회전·그리퍼 ─[roll_target: 회전 각도]─────────────→ ④ 통합, ② 위치 제어(바닥 감지용)
-              ─[gripper_target: 그리퍼 열림 0~100]──→ ④ 통합
-
-④ 통합        ─[joint_command: 관절 6개 명령]───────→ ⑤ 드라이버 → 모터에 쓰기
-⑤ 드라이버    ← 모터에서 읽기
-              ─[joint_states: 관절 6개 현재 각도]───→ ② 위치 제어, ③ 손목, ③ 회전·그리퍼, ⑥ 모니터링   (피드백)
-
-debug:=true 일 때만
-② 위치 제어   ─[target_wrist_pos, current_wrist_pose: 목표·현재 손목 위치]→ RViz 화면
-⑥ 모니터링    ─[arm_markers: 팔 모양 도형]─────────────────────────────────→ RViz 화면
-```
+![데이터 흐름](images/flow_all.png)
 
 ---
 
 ## ① 입력 — 키를 방향 명령으로
 
-> 키보드 → **보냄** `move_cmd`(이동 방향) · `tilt_cmd`(기울기 방향 + 유지 ON/OFF) · `roll_cmd`(회전 방향) · `gripper_cmd`(그리퍼 방향)
+![받는 것 → 보내는 것](images/io_keyboard.png)
 
 ![입력](images/sim_keyboard.gif)
 
@@ -82,7 +64,7 @@ static Commands interpret(const KeyState & k)
 
 ## ② 위치 제어 — 역기구학
 
-> **받음** `move_cmd`(이동 방향), `joint_states`(현재 각도), `wrist_flex_target`·`roll_target`(바닥 감지용) → **보냄** `arm_target`(몸통·어깨·팔꿈치 각도)
+![받는 것 → 보내는 것](images/io_ik.png)
 
 ![위치 제어](images/sim_ik.gif)
 
@@ -218,7 +200,7 @@ inline std::optional<ArmAngles> inverse(const ArmGeometry & g, const Vec3 & p)
 
 ## ③ 손목 — 기울기 유지
 
-> **받음** `tilt_cmd`(기울기 방향 + 유지 ON/OFF), `arm_target`(어깨·팔꿈치), `joint_states`(시작할 때 한 번) → **보냄** `wrist_flex_target`(손목 각도)
+![받는 것 → 보내는 것](images/io_wrist.png)
 
 ![기울기 유지](images/sim_wrist.gif)
 
@@ -258,7 +240,7 @@ void on_timer()
 
 ## ③ 손목 회전 · 그리퍼
 
-> **받음** `roll_cmd`, `gripper_cmd`, `joint_states`(시작할 때 한 번) → **보냄** `roll_target`(회전 각도), `gripper_target`(열림 0~100)
+![받는 것 → 보내는 것](images/io_direct.png)
 
 ![회전·그리퍼](images/sim_direct.gif)
 
@@ -291,7 +273,7 @@ void on_timer()
 
 ## ④ 통합·안전 — 여러 입력을 하나로
 
-> **받음** `arm_target`, `wrist_flex_target`, `roll_target`, `gripper_target` → **보냄** `joint_command`(관절 6개)
+![받는 것 → 보내는 것](images/io_merge.png)
 
 ![동시 입력](images/sim_merge.gif)
 
@@ -331,7 +313,7 @@ void on_timer()
 
 ## ⑤ 드라이버 — 계산용 각도 ↔ 모터 각도
 
-> **받음** `joint_command`(관절 6개) → 모터에 쓰기 / 모터에서 읽기 → **보냄** `joint_states`(현재 각도)
+![받는 것 → 보내는 것](images/io_driver.png)
 
 - 모터 각도(LeRobot, 도)와 계산용 각도(라디안)는 0점·방향이 다르다 → **기준 자세**에서 잰 값과 방향 부호로 변환
 - 가상 모드(`use_mock`)에서는 모터 대신 받은 명령을 그대로 현재 각도로 돌려준다 (위 영상들이 이 모드)
@@ -396,7 +378,7 @@ def to_motor(self, model):
 
 ## ⑥ 모니터링 — 화면 표시 (`debug:=true` 일 때만)
 
-> **받음** `joint_states`(현재 각도) → **보냄** `arm_markers`(팔 모양 도형) → RViz 화면
+![받는 것 → 보내는 것](images/io_viz.png)
 
 - 현재 각도로 팔 모양 점 6개를 계산(순기구학과 같은 식)해 선·공·글자로 그린다. 위 영상의 팔도 같은 식으로 그렸다.
 
