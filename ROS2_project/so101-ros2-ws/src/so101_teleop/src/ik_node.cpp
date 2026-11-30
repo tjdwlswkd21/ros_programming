@@ -3,7 +3,10 @@
 // 시작할 때 /joint_states 로 현재 손목 위치를 구해 목표로 삼고,
 // 이후 /move_cmd 방향으로 목표점을 쌓아 가며 IK로 pan/lift/elbow 를 구한다.
 // 작업영역이나 관절 한계를 넘는 이동은 무시한다 (이미 밖에 있으면 안쪽으로 가는 이동만 허용).
+// 그리퍼 끝을 내리라는데 실제로 안 내려가면(바닥·장애물에 닿음) 닿은 높이보다 살짝 위를 바닥선으로 잡고,
+// 이동·기울기·회전 어떤 명령이든 그리퍼 끝이 바닥선 아래로 가면 손목을 그만큼 올린다.
 // publish_debug:=true 일 때만 B12(시각화)용 목표/현재 손목 위치를 발행한다.
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -14,6 +17,7 @@
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "so101_teleop/common.hpp"
 #include "so101_teleop/kinematics.hpp"
+#include "std_msgs/msg/float64.hpp"
 
 using namespace std::chrono_literals;
 using so101_teleop::ArmAngles;
@@ -35,6 +39,12 @@ public:
       throw std::runtime_error("workspace_min / workspace_max 는 (x, y, z) 3개 값이 필요합니다");
     }
     move_speed_ = declare_parameter("move_speed", 0.05);
+    // 바닥 닿음 감지: 아래로 가라는데 실제 손목이 목표보다 이만큼 덜 내려가 있으면 막힌 것으로 본다 (m)
+    contact_detect_ = declare_parameter("contact_detect", true);
+    contact_gap_ = declare_parameter("contact_gap", 0.015);
+    contact_margin_ = declare_parameter("contact_margin", 0.005);   // 닿은 곳에서 이만큼 띄운다
+    grip_len_ = declare_parameter("gripper_length", 0.10);
+    grip_half_ = declare_parameter("gripper_half_width", 0.02);
     const bool publish_debug = declare_parameter("publish_debug", false);
     cmd_timeout_ = declare_parameter("cmd_timeout", 0.3);
     const double rate_hz = declare_parameter("rate_hz", 50.0);
@@ -50,6 +60,15 @@ public:
       });
     js_sub_ = create_subscription<sensor_msgs::msg::JointState>(
       "joint_states", 10, [this](const sensor_msgs::msg::JointState & m) {on_joint_state(m);});
+
+    // 바닥 닿음 감지용: 손목 기울기·회전 목표 (그리퍼 끝 높이 계산)
+    flex_sub_ = create_subscription<std_msgs::msg::Float64>(
+      "wrist_flex_target", 10, [this](const std_msgs::msg::Float64 & m) {
+        flex_cmd_ = m.data;
+        have_wrist_cmd_ = true;
+      });
+    roll_sub_ = create_subscription<std_msgs::msg::Float64>(
+      "roll_target", 10, [this](const std_msgs::msg::Float64 & m) {roll_cmd_ = m.data;});
 
     arm_pub_ = create_publisher<sensor_msgs::msg::JointState>("arm_target", 10);
     if (publish_debug) {
@@ -74,6 +93,10 @@ private:
       return;
     }
     const Vec3 p = so101_teleop::forward(geo_, cur);
+    double flex = 0.0, roll = 0.0;
+    so101_teleop::find_joint(m, so101_teleop::WRIST_FLEX, flex);
+    so101_teleop::find_joint(m, so101_teleop::WRIST_ROLL, roll);
+    actual_low_ = so101_teleop::gripper_low_z(geo_, cur, flex, roll, grip_len_, grip_half_);
     if (current_pub_) {
       current_pub_->publish(point_msg(p));
     }
@@ -117,6 +140,8 @@ private:
       }
     }
 
+    check_contact();   // 키를 안 눌러도 (기울기·회전 때문에) 매 주기 검사
+
     sensor_msgs::msg::JointState arm;
     arm.header.stamp = t;
     arm.name = {so101_teleop::joint_names()[so101_teleop::PAN],
@@ -126,6 +151,39 @@ private:
     arm_pub_->publish(arm);
     if (target_pub_) {
       target_pub_->publish(point_msg(target_));
+    }
+  }
+
+  // 바닥(장애물) 닿음 감지 (위치 이동, 손목 기울기, 손목 회전 모두)
+  //  1) 명령한 그리퍼 끝이 실제 그리퍼 끝보다 contact_gap 이상 낮으면 = 내려가라는데 안 내려감 = 닿음
+  //  2) 닿은 높이 + contact_margin 을 바닥선으로 잡는다 (살짝 띄움)
+  //  3) 그 뒤로는 어떤 명령이든 그리퍼 끝이 바닥선 아래로 가면 손목 목표를 그만큼 올린다
+  //  4) 그리퍼 끝이 바닥선보다 2 cm 이상 올라가면 해제
+  void check_contact()
+  {
+    if (!contact_detect_ || !have_wrist_cmd_) {
+      return;
+    }
+    const double cmd_low = so101_teleop::gripper_low_z(geo_, angles_, flex_cmd_, roll_cmd_, grip_len_, grip_half_);
+    if (!floor_lock_ && cmd_low < actual_low_ - contact_gap_) {
+      floor_lock_ = true;
+      floor_z_ = actual_low_ + contact_margin_;
+      RCLCPP_WARN(get_logger(), "바닥(장애물)에 닿았습니다. 그리퍼 끝을 %.3f m 위로 유지합니다.", floor_z_);
+    }
+    if (!floor_lock_) {
+      return;
+    }
+    if (cmd_low > floor_z_ + 0.02) {
+      floor_lock_ = false;
+      RCLCPP_INFO(get_logger(), "바닥 닿음 해제");
+      return;
+    }
+    if (cmd_low < floor_z_) {
+      const Vec3 up{target_.x, target_.y, target_.z + (floor_z_ - cmd_low)};   // 모자란 만큼 손목을 올린다
+      if (const auto sol = so101_teleop::inverse(geo_, up)) {
+        target_ = up;
+        angles_ = *sol;
+      }
     }
   }
 
@@ -174,6 +232,13 @@ private:
   so101_teleop::JointLimits limits_;
   std::vector<double> ws_min_, ws_max_;
   double move_speed_, cmd_timeout_, dt_;
+  bool contact_detect_;
+  double contact_gap_, contact_margin_, grip_len_, grip_half_;
+  bool floor_lock_{false};
+  double floor_z_{0.0};       // 바닥선: 그리퍼 끝이 이 높이 아래로 못 감
+  double actual_low_{1.0};    // 실제 그리퍼 끝 높이 (피드백 + 순기구학)
+  double flex_cmd_{0.0}, roll_cmd_{0.0};
+  bool have_wrist_cmd_{false};
 
   bool initialized_{false};
   Vec3 target_;
@@ -182,6 +247,7 @@ private:
 
   rclcpp::Subscription<geometry_msgs::msg::Vector3>::SharedPtr move_sub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr js_sub_;
+  rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr flex_sub_, roll_sub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr arm_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PointStamped>::SharedPtr target_pub_, current_pub_;
   rclcpp::TimerBase::SharedPtr timer_;

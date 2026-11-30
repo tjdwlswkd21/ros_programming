@@ -21,6 +21,8 @@
     shoulder_offset: 0.030      # pan 축 -> shoulder_lift 축 (앞쪽 +)
     upper_arm_length: 0.116     # shoulder_lift 축 -> elbow 축
     forearm_length: 0.135       # elbow 축 -> wrist_flex 축
+    gripper_length: 0.10        # wrist_flex 축 -> 그리퍼 끝 (그림, 바닥 닿음 감지)
+    gripper_half_width: 0.02    # 그리퍼 중심 -> 집게 바깥 (손목 회전 시 위아래로 벌어지는 양)
 
 ik_node:
   ros__parameters:
@@ -28,6 +30,11 @@ ik_node:
     workspace_min: [0.05, -0.30, 0.02]
     workspace_max: [0.30,  0.30, 0.35]   # 팔 길이로 닿는 거리는 약 0.28 m
     move_speed: 0.05            # m/s
+    # 바닥 닿음 감지: 명령한 그리퍼 끝이 실제보다 contact_gap 이상 낮으면 닿은 것으로 보고,
+    # 닿은 높이 + contact_margin 을 바닥선으로 잡아 그 아래로는 내리지 않는다
+    contact_detect: true
+    contact_gap: 0.015          # m (실제 로봇에서 평소 따라오는 오차보다 크게)
+    contact_margin: 0.005       # m (닿은 곳에서 살짝 띄우는 높이)
 
 wrist_node:
   ros__parameters:
@@ -39,8 +46,7 @@ direct_node:
     gripper_speed: 60.0         # /s
 
 viz_node:
-  ros__parameters:
-    gripper_length: 0.10        # wrist_flex 축 -> 그리퍼 끝 (그림용)
+  ros__parameters: {}
 
 merge_node:
   ros__parameters:

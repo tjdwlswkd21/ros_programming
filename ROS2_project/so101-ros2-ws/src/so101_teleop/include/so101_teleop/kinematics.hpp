@@ -67,6 +67,19 @@ inline std::array<Vec3, 6> arm_chain(
   return {Vec3{0.0, 0.0, 0.0}, Vec3{0.0, 0.0, z1}, at(r1, z1), at(r2, z2), at(r3, z3), at(r4, z4)};
 }
 
+// 그리퍼의 가장 낮은 점 높이 (바닥 닿음 감지용)
+//   그리퍼 끝(손목에서 기울기 방향으로 gripper_length) 에서, 집게가 회전(roll)으로 위아래로 벌어진 만큼 더 낮다
+inline double gripper_low_z(
+  const ArmGeometry & g, const ArmAngles & a, double wrist_flex, double wrist_roll,
+  double gripper_length, double gripper_half_width)
+{
+  const double tilt = a.lift + a.elbow + wrist_flex;
+  const double wrist_z = g.shoulder_height + g.upper_arm * std::sin(a.lift) +
+    g.forearm * std::sin(a.lift + a.elbow);
+  return wrist_z + gripper_length * std::sin(tilt) -
+         gripper_half_width * std::abs(std::sin(wrist_roll) * std::cos(tilt));
+}
+
 // 손목 점 위치 -> 관절각 (팔꿈치가 위로 가는 해). 닿지 않으면 nullopt
 inline std::optional<ArmAngles> inverse(const ArmGeometry & g, const Vec3 & p)
 {

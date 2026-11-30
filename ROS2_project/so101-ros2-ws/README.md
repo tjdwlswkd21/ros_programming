@@ -32,6 +32,7 @@ cd ~/ros_programming/ROS2_project/so101-ros2-ws
 ./scripts/run.sh read_only:=true    # 토크 끄고 관절각만 읽기 (손으로 움직여 방향/한계 확인)
 ./scripts/run.sh port:=/dev/ttyACM1 # 포트가 다를 때
 ./scripts/run.sh debug:=true        # 디버그(B12): 팔 막대 그림 + 손목 위치를 RViz 로 표시
+./scripts/run.sh use_mock:=true mock_floor:=true   # 가상 바닥: 바닥 닿음 감지 시험
 ```
 옵션은 같이 쓸 수 있다. 로봇 없이 화면으로만 보려면(시뮬레이션):
 ```bash

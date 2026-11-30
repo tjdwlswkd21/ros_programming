@@ -7,6 +7,7 @@
 
 use_mock:=true  이면 로봇 없이 명령을 그대로 상태로 돌려준다.
 read_only:=true 이면 토크를 끄고 읽기만 한다 (손으로 움직여 방향/한계 확인).
+mock_floor:=true 이면 가상 로봇에 바닥이 생겨, 그리퍼 끝이 바닥 아래로 가는 명령은 따르지 않는다.
 """
 import math
 from pathlib import Path
@@ -59,6 +60,11 @@ class DriverNode(Node):
         self.home_deg = list(p('home_deg', [0.0] * 5).value)
         self.signs = list(p('joint_signs', [1.0] * 5).value)
         mock_gripper = p('mock_gripper', 30.0).value
+        # 가상 바닥 (use_mock 시험용): 그리퍼 끝이 이 높이 아래로 가는 명령은 따르지 않는다 = 바닥에 막힘
+        self.mock_floor = p('mock_floor', False).value
+        self.geo = [p('shoulder_height', 0.119).value, p('upper_arm_length', 0.116).value,
+                    p('forearm_length', 0.135).value, p('gripper_length', 0.10).value,
+                    p('gripper_half_width', 0.02).value]
         rate_hz = p('rate_hz', 50.0).value
         if len(self.names) != 6 or not (len(self.home_model) == len(self.home_deg)
                                         == len(self.signs) == 5):
@@ -88,6 +94,14 @@ class DriverNode(Node):
             self.create_timer(1.0, self.log_angles)
         self.last_deg = None
 
+    def tip_z(self, q):
+        """그리퍼의 가장 낮은 점 높이 (m). 가상 바닥 시험용 (kinematics.hpp 의 gripper_low_z 와 같은 식)"""
+        sh, l1, l2, gl, half = self.geo
+        lift, elbow, flex, roll = q[1], q[2], q[3], q[4]
+        tilt = lift + elbow + flex
+        return (sh + l1 * math.sin(lift) + l2 * math.sin(lift + elbow) + gl * math.sin(tilt) -
+                half * abs(math.sin(roll) * math.cos(tilt)))
+
     # ---- 단위 변환 -------------------------------------------------------
     def to_model(self, deg):
         """LeRobot 값 dict(관절 이름 -> 도, 그리퍼 0~100) -> 모델 값 6개."""
@@ -115,7 +129,7 @@ class DriverNode(Node):
     def on_timer(self):
         try:
             if self.use_mock:
-                if self.command is not None:
+                if self.command is not None and not (self.mock_floor and self.tip_z(self.command) < 0.0):
                     self.mock_state = list(self.command)
                 position = self.mock_state
             else:

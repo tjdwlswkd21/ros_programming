@@ -6,128 +6,133 @@
 
 > **키보드로 손 위치만 정하면, 로봇이 관절 각도를 계산해서 따라간다.**
 
-- 손 이동 (앞뒤·좌우·위아래), 손 기울기 유지, 손목 회전, 그리퍼
-- 실제 로봇에서 모든 키 동작 확인
-- 로봇 없이 화면으로 시뮬레이션 가능
+아래 영상은 모두 **실제 노드를 가상 로봇 모드로 실행하고, 키 입력 창에 실제 키를 눌러서 기록한 것**이다.
+빨간 화살표 = 이동 입력, 보라 화살표 = 기울기·회전·그리퍼 입력, 관절 옆 숫자 = 실시간 각도.
 
 ---
 
-## 1. 전체 지도
+## 통신 방식 — 토픽
 
-![전체 지도](images/map.png)
+![토픽](images/topic.png)
 
-## 2. 토픽 지도
-
-![토픽 지도](images/topics.png)
-
-노드 = 기능 하나를 맡은 프로그램, 토픽 = 노드끼리 데이터를 주고받는 통로
+- 노드끼리 직접 부르지 않고, **이름 붙은 게시판(토픽)** 에 올리고(발행) 가져간다(구독).
+- 올리는 쪽은 누가 읽는지 모른다 → 드라이버를 가짜로 바꿔도 다른 노드는 그대로 동작한다.
+- 모든 노드가 1초에 50번 최신 값을 올리고, 0.3초 동안 새 값이 없으면 멈춘다.
 
 ---
 
-## 3. ① 입력 — 키를 방향 명령으로
+## ① 입력 — 키를 방향 명령으로
 
-![keyboard_node](images/block_keyboard.png)
+![입력](images/sim_keyboard.gif)
 
-| 단계 | 들어오는 데이터 | 나가는 데이터 |
-|---|---|---|
-| 1 키 읽기 | 키보드 | 키 상태 (키마다 눌림 / 안 눌림) |
-| 2 방향으로 | 키 상태 | 방향 명령 (+1 / 0 / -1) |
-| 3 보내기 | 방향 명령 | 토픽 4개 → 다른 노드 |
-| 4 끝날 때 | — | 전부 0 (정지) |
+- 누르는 동안 **+1 / −1**, 떼면 **0** 을 1초에 50번 보낸다. 키 입력 창 선택이 풀리면 정지.
 
-**1 → 2 → 3 흐름** — `run()`
 ```cpp
-while (rclcpp::ok() && !glfwWindowShouldClose(win)) {   // 창이 닫힐 때까지 1초에 50번
-  const KeyState k = read_keys(win);     // 1  키보드 → 키 상태
-  const Commands c = interpret(k);       // 2  키 상태 → 방향 명령
-  publish(c);                            // 3  방향 명령 → 토픽
-  rate.sleep();
+// keyboard_node.cpp — 두 키를 방향 하나로
+int axis(bool plus, bool minus) {return (plus ? 1 : 0) - (minus ? 1 : 0);}
+c.move_x = axis(k.w, k.s);   // W +1 / S -1
+```
+
+---
+
+## ② 위치 제어 — 역기구학
+
+![위치 제어](images/sim_ik.gif)
+
+- 목표 손 위치 += 방향 × 속도 → **역기구학**(삼각형 + 코사인 법칙)으로 관절 각도 계산.
+- 닿지 않는 곳이면 그 이동만 안 한다. 대각선은 막히지 않은 방향으로 계속 간다.
+
+```cpp
+// kinematics.hpp — inverse()
+const double c = (rr*rr + zz*zz - l1*l1 - l2*l2) / (2.0*l1*l2);  // 코사인 법칙
+if (c < -1.0 || c > 1.0) { return std::nullopt; }                 // 닿지 않음
+const double elbow = -std::acos(c);                                // 팔꿈치 각
+```
+
+---
+
+## ③ 손목 — 기울기 유지
+
+![기울기 유지](images/sim_wrist.gif)
+
+- 유지 **ON**: 팔이 움직여도 손 기울기 그대로. **T** 로 끄면 같이 돌아간다.
+
+![기울기 바꾸기](images/sim_tilt.gif)
+
+```cpp
+// wrist_node.cpp — 앞 관절이 돈 만큼 손목을 반대로
+flex_ = limits_.clamp(WRIST_FLEX, tilt_ - arm_sum_);   // 손목 = 기울기 − (어깨 + 팔꿈치)
+```
+
+---
+
+## ③ 손목 회전 · 그리퍼
+
+![회전·그리퍼](images/sim_direct.gif)
+
+- 누르는 동안 일정한 속도로 각도를 더한다.
+
+```cpp
+// direct_node.cpp
+gripper_ = limits_.clamp(GRIPPER, gripper_ + dir * gripper_speed_ * dt_);
+```
+
+---
+
+## ④ 통합·안전 — 여러 입력을 하나로
+
+![동시 입력](images/sim_merge.gif)
+
+- 따로 들어온 목표(팔, 손목, 회전, 그리퍼)를 **관절 6개 명령 하나**로 합친다.
+- 관절 한계로 자르고, 한 번에 바뀌는 양을 제한한다.
+
+```cpp
+// merge_node.cpp
+target[j] = limits_.clamp(j, desired_[j]);                               // 관절 한계
+command_[j] += std::clamp(target[j] - command_[j], -max_step, max_step);  // 속도 제한
+```
+
+---
+
+## ⑤ 드라이버 — 계산용 각도 ↔ 모터 각도
+
+- 모터 각도와 계산용 각도는 0점·방향이 다르다 → **기준 자세**에서 잰 값으로 변환.
+- 가상 모드에서는 모터 대신 받은 명령을 그대로 돌려준다 (위 영상들).
+
+```python
+# driver_node.py — to_model()
+model = home_model[i] + sign[i] * radians(motor_deg - home_deg[i])   # 기준 + 방향 × 움직인 양
+```
+
+---
+
+## 추가 — 바닥 닿음 감지
+
+![바닥 닿음](images/sim_floor.gif)
+
+- 내리라는데 **실제로 안 내려가면 닿은 것** (목표보다 1.5 cm 이상 덜 내려감).
+- 닿은 곳보다 **0.5 cm 띄운 높이**를 바닥선으로 잡고, 이동·기울기·회전 어떤 명령이든 그리퍼 끝이 그 아래로 가면 **손목을 들어 올린다**.
+- 위로 2 cm 이상 올라가면 해제.
+
+```cpp
+// ik_node.cpp — check_contact()
+if (!floor_lock_ && cmd_low < actual_low_ - contact_gap_) {     // 명령보다 덜 내려감 = 닿음
+  floor_lock_ = true;
+  floor_z_ = actual_low_ + contact_margin_;                     // 살짝 띄운 바닥선
 }
-publish(Commands{});                     // 4  전부 0 → 정지
+if (cmd_low < floor_z_) { /* 모자란 만큼 손목 목표를 올린다 */ }
 ```
 
-**3 어디로 보내나** — 생성자
-```cpp
-move_pub_    = create_publisher<Vector3>("move_cmd", 10);        // 이동 방향 → ② 위치 제어
-tilt_pub_    = create_publisher<Int8MultiArray>("tilt_cmd", 10); // 기울기   → ③ 손목
-roll_pub_    = create_publisher<Int8>("roll_cmd", 10);           // 손목 회전 → ③ 손목 회전·그리퍼
-gripper_pub_ = create_publisher<Int8>("gripper_cmd", 10);        // 그리퍼   → ③ 손목 회전·그리퍼
-```
+> 영상의 바닥은 가상 바닥이다 (`use_mock:=true mock_floor:=true`). 실제 팔에서 기준값(1.5 cm, 0.5 cm)을 맞추는 것이 다음 할 일.
 
 ---
 
-## 4. ② 위치 제어
-
-![ik_node](images/node_ik.png)
-
-- 목표 손 위치를 조금씩 옮기고, **역기구학**으로 관절 각도를 계산한다.
-- 시작할 때 목표 = 지금 손 위치. 닿지 않는 곳이면 그 이동은 안 한다.
-
-![역기구학](images/ik.png)
-
----
-
-## 5. ③ 손목·그리퍼
-
-![wrist_node](images/node_wrist.png)
-
-![손목 기울기 보정](images/tilt.png)
-
-- **손목 각 = 원하는 기울기 − (어깨 + 팔꿈치)** → 팔이 움직여도 손 기울기 유지
-
-![direct_node](images/node_direct.png)
-
-- 손목 회전, 그리퍼는 누르는 동안 일정한 속도로 움직인다.
-
----
-
-## 6. ④ 통합·안전
-
-![merge_node](images/node_merge.png)
-
-- 목표 4종류를 관절 6개 명령 하나로 합친다.
-- 관절 한계로 자르고, 한 번에 바뀌는 양을 제한한다 (급하게 안 움직이게).
-
----
-
-## 7. ⑤ 드라이버
-
-![driver_node](images/node_driver.png)
-
-![각도 기준 맞추기](images/zero.png)
-
-- 모터 각도와 계산용 각도는 0점·방향이 다르다 → **기준 자세**에서 재서 변환
-- 모터 대신 가짜 드라이버로 바꾸면 로봇 없이 시험 가능
-
----
-
-## 8. ⑥ 모니터링 (선택)
-
-![viz_node](images/node_viz.png)
-
-- 현재 각도로 팔 모양을 그려 RViz 화면에 표시. `debug:=true`일 때만 실행
-
----
-
-## 9. 시험 결과
+## 시험 결과 · 다음 할 일
 
 | 시험 | 결과 |
 |---|---|
-| 역기구학 계산 자동 테스트 | 통과 |
-| 로봇 없이 (가상 모드) | 이동, 기울기 유지, 영역 경계에서 정지 확인 |
+| 역기구학 자동 테스트 | 통과 |
+| 가상 로봇 (위 영상 7개) | 모든 입력 동작 확인 |
 | 실제 로봇 | 모든 키 동작 확인 |
 
-## 10. 문제와 해결
-
-| 문제 | 해결 |
-|---|---|
-| 계산한 각도를 모터에 그대로 보낼 수 없음 | 기준 자세에서 재서 변환 |
-| 모터 방향 확인이 어려움 | 힘을 빼고 각도만 읽는 측정 모드 |
-| T를 짧게 누르면 무시됨 | 뗀 키도 한 번은 눌림으로 기억하는 옵션 |
-| WSL에서 USB가 안 보임 | usbipd-win으로 연결 |
-
-## 11. 남은 과제
-
-- 실제 손 위치 정확도 측정
-- 그리퍼 끝이 바닥에 닿지 않게 검사
-- 빠르게 / 느리게 속도 전환
+**다음:** 실제 팔로 바닥 닿음 감지 시험, 기준값 맞추기

@@ -52,6 +52,7 @@ def launch_setup(context):
         'calibration_dir': str(robot_config / 'calibration'),
         'use_mock': use_mock,
         'read_only': arg('read_only').lower() == 'true',
+        'mock_floor': arg('mock_floor').lower() == 'true',
     }]
 
     # driver_node 는 lerobot 이 설치된 venv 의 파이썬으로 실행한다
@@ -100,6 +101,8 @@ def generate_launch_description():
                               description='true: 로봇 없이 가상 드라이버로 실행'),
         DeclareLaunchArgument('read_only', default_value='false',
                               description='true: 토크를 끄고 관절각만 읽는다 (방향/한계 확인용)'),
+        DeclareLaunchArgument('mock_floor', default_value='false',
+                              description='use_mock 에서 가상 바닥 (그리퍼 끝이 바닥 아래로 못 감, 바닥 닿음 감지 시험용)'),
         DeclareLaunchArgument('debug', default_value='false',
                               description='true: 손목 위치 토픽 + 팔 막대 그림(viz_node) + RViz 실행 (B12)'),
         DeclareLaunchArgument('port', default_value='/dev/ttyACM0'),
