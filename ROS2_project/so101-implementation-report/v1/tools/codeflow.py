@@ -60,7 +60,7 @@ def rows_of(lines, spec):
     return out
 
 
-def draw(name, path, title, boxes, flows, vars_):
+def draw(name, path, title, boxes, flows, vars_, glossary=()):
     lines = (SRC / path).read_text().splitlines()
     pat = re.compile(r"(?<![\w.])(" + "|".join(re.escape(v) for v in sorted(vars_, key=len, reverse=True)) + r")(?![\w])")
     lay, ycol = {}, [0.85, 0.85]
@@ -69,6 +69,11 @@ def draw(name, path, title, boxes, flows, vars_):
         h = 0.62 + LH * len(rows) + 0.1
         lay[bid] = (col, ycol[col], h, head, color, rows, tag)
         ycol[col] += h + 0.32
+    # 변수 뜻 상자 (왼쪽 열 아래): 코드에서 임의로 지은 이름의 뜻
+    g_rows = (len(glossary) + 1) // 2
+    g_y, g_h = ycol[0], 0.5 + 0.27 * g_rows + 0.1
+    if glossary:
+        ycol[0] += g_h + 0.2
     H = max(ycol) + 0.05
     fig = plt.figure(figsize=(WIDTH, H), dpi=100)
     ax = fig.add_axes([0, 0, 1, 1])
@@ -105,6 +110,19 @@ def draw(name, path, title, boxes, flows, vars_):
                     t = ax.text(x, yy, seg, fontsize=FS, va="center", family=MONO, color=ORANGE if hot else INK,
                                 weight="bold" if hot else "normal")
                     x += t.get_window_extent(renderer=rend).width / fig.dpi
+    if glossary:
+        x0, x1 = COLX[0]
+        ax.add_patch(FancyBboxPatch((x0, g_y), x1 - x0, g_h, boxstyle="round,pad=0,rounding_size=0.08",
+                                    fc="#fffbeb", ec="#d97706", lw=2))
+        ax.text(x0 + 0.12, g_y + 0.24, "이름 뜻 (코드에서 지은 이름)", fontsize=13, weight="bold", color="#b45309",
+                va="center", family=SANS)
+        half = (x1 - x0) / 2
+        for k, (nm, mean) in enumerate(glossary):
+            cx = x0 + 0.15 + (k // g_rows) * half
+            cy = g_y + 0.62 + 0.27 * (k % g_rows)
+            t = ax.text(cx, cy, nm, fontsize=11, color=ORANGE, weight="bold", va="center", family=MONO)
+            w = t.get_window_extent(renderer=rend).width / fig.dpi
+            ax.text(cx + max(w, 0.9) + 0.12, cy, mean, fontsize=11, color=INK, va="center", family=SANS)
     # 화살표
     used_out, used_in, lane_n = {}, {}, {0: 0, 1: 0, "mid": 0}
     for a, b, var, color in flows:
@@ -150,7 +168,11 @@ draw("keyboard", T + "keyboard_node.cpp", "① 입력 (keyboard_node.cpp) — �
     ("K3", 1, "3  보내기", ORANGE, [(155, 159), (162, 163), (166, 167), (170, 171)],
      "→ move_cmd · tilt_cmd · roll_cmd · gripper_cmd"),
 ], [("K1", "K2", "k", ORANGE), ("K2", "K3", "c", ORANGE)],
-    ["k", "c", "k.focused", "move", "tilt", "roll", "gripper", "hold_"])
+    ["k", "c", "k.focused", "move", "tilt", "roll", "gripper", "hold_"],
+    [("k", "키 상태 (키마다 눌림/안 눌림)"), ("k.focused", "키 입력 창이 선택됐나"),
+     ("c", "명령 (+1 / 0 / -1)"), ("axis()", "두 키 → 방향 하나"), ("down()", "그 키가 눌렸나"),
+     ("hold_", "기울기 유지 ON/OFF"), ("move", "이동 방향 메시지"), ("tilt", "기울기 메시지"),
+     ("roll", "회전 메시지"), ("gripper", "그리퍼 메시지")])
 
 draw("ik", T + "ik_node.cpp", "② 위치 제어 (ik_node.cpp) — 코드 속 데이터 흐름", [
     ("A", 0, "1  방향 명령 받기 (콜백)", BLUE, [(57, 59)], "← move_cmd"),
@@ -164,7 +186,13 @@ draw("ik", T + "ik_node.cpp", "② 위치 제어 (ik_node.cpp) — 코드 속 �
     ("E", "G", "actual_low_", CYAN), ("B", "C", "d", ORANGE), ("C", "G", "target_ · angles_", ORANGE),
     ("G", "D", "angles_", ORANGE)],
     ["move_", "m.x", "m.y", "m.z", "v", "d", "cand", "sol", "target_", "angles_", "arm", "p", "cur",
-     "flex_cmd_", "roll_cmd_", "actual_low_", "cmd_low", "floor_z_", "up"])
+     "flex_cmd_", "roll_cmd_", "actual_low_", "cmd_low", "floor_z_", "up"],
+    [("m", "받은 메시지"), ("move_[ ]", "받은 이동 방향 x, y, z"), ("v", "이동 방향"),
+     ("d", "이번 이동량 (m)"), ("cur", "지금 관절 각도"), ("p", "지금 손 위치 (순기구학)"),
+     ("target_", "목표 손 위치"), ("angles_", "목표 각도 (몸통·어깨·팔꿈치)"), ("cand", "옮겨 볼 위치"),
+     ("sol", "역기구학 답 (각도)"), ("flex_cmd_", "손목 목표 각도"), ("roll_cmd_", "회전 목표 각도"),
+     ("actual_low_", "실제 그리퍼 끝 높이"), ("cmd_low", "명령한 그리퍼 끝 높이"), ("floor_z_", "바닥선 높이"),
+     ("up", "바닥선까지 올린 위치"), ("arm", "보낼 메시지")])
 
 draw("wrist", T + "wrist_node.cpp", "③ 손목 (wrist_node.cpp) — 코드 속 데이터 흐름", [
     ("W1", 0, "1  기울기 명령 받기 (콜백)", BLUE, [(34, 35), (73, 74)], "← tilt_cmd"),
@@ -174,7 +202,10 @@ draw("wrist", T + "wrist_node.cpp", "③ 손목 (wrist_node.cpp) — 코드 속 
     ("W5", 1, "5  보내기", ORANGE, [(100, 101)], "→ wrist_flex_target"),
 ], [("W1", "W4", "tilt_dir_ · hold_", BLUE), ("W2", "W4", "arm_sum_", BLUE), ("W3", "W4", "tilt_ · flex_", CYAN),
     ("W4", "W5", "flex_", ORANGE)],
-    ["tilt_dir_", "hold_", "tilt_", "flex_", "arm_sum_", "step", "m.data", "lift", "elbow", "flex", "m"])
+    ["tilt_dir_", "hold_", "tilt_", "flex_", "arm_sum_", "step", "m.data", "lift", "elbow", "flex", "m"],
+    [("m", "받은 메시지"), ("tilt_dir_", "기울기 방향 (+1/0/-1)"), ("hold_", "기울기 유지 ON/OFF"),
+     ("arm_sum_", "어깨 + 팔꿈치 각도"), ("lift, elbow, flex", "현재 어깨·팔꿈치·손목"),
+     ("tilt_", "원하는 손 기울기"), ("flex_", "손목 각도 (보낼 값)"), ("step", "이번에 바꿀 양")])
 
 draw("direct", T + "direct_node.cpp", "③ 회전·그리퍼 (direct_node.cpp) — 코드 속 데이터 흐름", [
     ("D1", 0, "1  회전 명령 받기 (콜백)", BLUE, [30], "← roll_cmd"),
@@ -184,7 +215,9 @@ draw("direct", T + "direct_node.cpp", "③ 회전·그리퍼 (direct_node.cpp) �
     ("D5", 1, "5  보내기", ORANGE, [(64, 67)], "→ roll_target · gripper_target"),
 ], [("D1", "D4", "roll_dir_", BLUE), ("D2", "D4", "gripper_dir_", BLUE), ("D3", "D4", "roll_ · gripper_", CYAN),
     ("D4", "D5", "roll_ · gripper_", ORANGE)],
-    ["roll_dir_", "gripper_dir_", "roll_", "gripper_", "m.data", "m"])
+    ["roll_dir_", "gripper_dir_", "roll_", "gripper_", "m.data", "m"],
+    [("m", "받은 메시지"), ("roll_dir_", "회전 방향 (+1/0/-1)"), ("gripper_dir_", "그리퍼 방향 (+1/0/-1)"),
+     ("roll_", "회전 목표 각도"), ("gripper_", "그리퍼 목표 (0~100)")])
 
 draw("merge", T + "merge_node.cpp", "④ 통합·안전 (merge_node.cpp) — 코드 속 데이터 흐름", [
     ("M1", 0, "1  팔 각도 받기 (콜백)", BLUE, [(30, 33)], "← arm_target"),
@@ -193,7 +226,9 @@ draw("merge", T + "merge_node.cpp", "④ 통합·안전 (merge_node.cpp) — 코
     ("M3", 1, "3  시계 0.02초 — 한계 자르기, 속도 제한", ORANGE, [57, 62, (71, 72)], ""),
     ("M4", 1, "4  보내기 (관절 6개)", ORANGE, [(78, 79)], "→ joint_command"),
 ], [("M1", "M3", "desired_ · got_", BLUE), ("M2", "M3", "desired_ · got_", BLUE), ("M3", "M4", "command_", ORANGE)],
-    ["desired_", "got_", "target", "command_", "m", "m.data"])
+    ["desired_", "got_", "target", "command_", "m", "m.data"],
+    [("m", "받은 메시지"), ("desired_", "받은 목표 6개"), ("got_", "4종류 다 받았나"),
+     ("target", "한계 안으로 자른 목표"), ("command_", "보낼 명령 6개 (속도 제한)")])
 
 draw("driver", "so101_driver/so101_driver/driver_node.py", "⑤ 드라이버 (driver_node.py) — 코드 속 데이터 흐름", [
     ("R1", 0, "1  관절 명령 받기 (콜백)", BLUE, [(125, 127)], "← joint_command"),
@@ -203,11 +238,19 @@ draw("driver", "so101_driver/so101_driver/driver_node.py", "⑤ 드라이버 (dr
     ("R4", 1, "4  보내기 (피드백)", ORANGE, [(148, 149)], "→ joint_states"),
 ], [("R1", "R2", "command", BLUE), ("R1", "R3", "command", BLUE), ("R5", "R3", "to_model · to_motor", "#6b7280"),
     ("R2", "R4", "position", ORANGE), ("R3", "R4", "position", ORANGE)],
-    ["command", "self.command", "position", "obs", "self.last_deg", "deg", "model", "out", "action", "msg"])
+    ["command", "self.command", "position", "obs", "self.last_deg", "deg", "model", "out", "action", "msg"],
+    [("command", "받은 관절 명령 6개"), ("position", "지금 관절 각도 6개"), ("obs", "모터에서 읽은 값"),
+     ("last_deg", "모터 각도 (도)"), ("to_model()", "모터 각 → 계산용 각"), ("to_motor()", "계산용 각 → 모터 각"),
+     ("deg", "모터 각도 (도) 묶음"), ("out", "계산용 각도 목록"), ("model", "계산용 각도 (rad)"),
+     ("action", "모터에 보낼 각도"), ("home_*", "기준 자세의 각도"), ("signs", "모터 방향 (+1/-1)"),
+     ("msg", "받은/보낼 메시지")])
 
 draw("viz", T + "viz_node.cpp", "⑥ 모니터링 (viz_node.cpp) — 코드 속 데이터 흐름", [
     ("V1", 0, "1  현재 각도 받기 (콜백)", CYAN, [(30, 31), (39, 41)], "← joint_states"),
     ("V2", 1, "2  팔 모양 점 6개 → 도형", ORANGE, [45, (56, 61), 68], ""),
     ("V3", 1, "3  보내기", ORANGE, [(76, 77)], "→ arm_markers → RViz"),
 ], [("V1", "V2", "a · flex · gripper", CYAN), ("V2", "V3", "links · joints · text", ORANGE)],
-    ["a", "flex", "gripper", "chain", "p", "links", "joints", "text", "arr", "m"])
+    ["a", "flex", "gripper", "chain", "p", "links", "joints", "text", "arr", "m"],
+    [("m", "받은 메시지"), ("a", "몸통·어깨·팔꿈치 각도"), ("flex", "손목 각도"), ("gripper", "그리퍼 열림"),
+     ("chain", "팔 모양 점 6개"), ("p", "점 하나"), ("links", "선 도형 (팔)"), ("joints", "공 도형 (관절)"),
+     ("text", "글자 도형"), ("arr", "도형 목록")])
