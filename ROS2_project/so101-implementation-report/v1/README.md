@@ -58,7 +58,7 @@
 | launch 파일 | 여러 노드를 한 번에 켜는 실행 스크립트 |
 | 파라미터 파일 | 코드와 따로 둔 설정값 (속도, 한계 각도 등) |
 
-코드 조각은 실제 코드를 줄이고 설명 주석을 붙인 것이다. 각 조각 위에 **파일 이름과 함수 이름**을 적었다.
+코드는 노드마다 **클래스와 함수의 뼈대를 그대로 두고**, 안쪽은 줄여서 한국어 주석과 설명용 이름으로 바꿨다. 함수 이름, 토픽 이름은 실제 코드와 같다.
 
 ---
 
@@ -79,6 +79,35 @@
 
 화살표 하나하나가 토픽이다. 모든 노드는 1초에 50번 반복해서 일한다.
 
+### 노드 코드의 공통 틀
+
+C++ 노드는 모두 아래와 같은 모양이다. 이 틀을 한 번 알아 두면 나머지 노드는 **"무엇을 받고(구독), 무엇을 보내고(발행), 반복할 때 무엇을 계산하나"**만 보면 된다.
+
+```cpp
+class 이름Node : public rclcpp::Node              // ROS 2 노드 = rclcpp::Node 를 물려받은 클래스
+{
+public:
+  이름Node() : Node("이름")                        // 생성자: 노드가 만들어질 때 한 번 실행
+  {
+    값_ = declare_parameter("값이름", 기본값);       // 1) 설정값(파라미터) 읽기
+    sub_ = create_subscription<타입>("토픽", 10, 콜백함수);  // 2) 받을 토픽 등록
+    pub_ = create_publisher<타입>("토픽", 10);              // 3) 보낼 토픽 등록
+    timer_ = create_wall_timer(0.02초, on_timer);           // 4) 0.02초(1초에 50번)마다 on_timer 실행 예약
+  }
+
+private:
+  void 콜백함수(const 타입 & msg) { ... }           // 토픽에 메시지가 올 때마다 자동으로 실행
+  void on_timer() { ...; pub_->publish(결과); }    // 주기마다 자동으로 실행: 계산하고 발행
+};
+
+int main(int argc, char ** argv)
+{
+  rclcpp::init(argc, argv);                        // ROS 2 시작
+  rclcpp::spin(std::make_shared<이름Node>());       // 노드를 만들고, 끝날 때까지 콜백·타이머를 계속 돌린다
+  rclcpp::shutdown();                              // ROS 2 종료
+}
+```
+
 ---
 
 ## 2. ① 입력 — 키보드를 명령으로
@@ -93,28 +122,67 @@
 
 **안전:** 다른 창을 클릭하면(창 선택이 풀리면) 모든 키를 뗀 것으로 보고 로봇을 멈춘다. 손을 떼면 멈추는 **데드맨 스위치**와 같은 생각이다.
 
-📄 `keyboard_node.cpp` — `read_keys()`: 키 상태 읽기 함수
-```cpp
-k.focused = 창이_선택됐나(win);
-if (!k.focused) {
-  return k;              // 창 선택이 풀리면 "아무 키도 안 눌림"으로 돌려준다 → 로봇 정지
-}
-k.w = 눌렸나(W키);  k.s = 눌렸나(S키);  ...   // 키마다 눌림(true)/뗌(false) 기록
-k.ctrl = 눌렸나(왼쪽 Ctrl) || 눌렸나(오른쪽 Ctrl);
-```
+📄 `keyboard_node.cpp` — 노드 전체 구조 (실제 코드를 줄이고 주석을 붙였다)
 
-📄 `keyboard_node.cpp` — `interpret()`: 키를 명령으로 바꾸는 함수
+이 노드만 타이머 대신 **직접 반복문(`run()`)**을 돈다. 창 라이브러리(GLFW)는 프로그램의 메인 흐름에서 계속 키를 확인해야 하기 때문이다.
+
 ```cpp
-// axis(+키, -키): +키만 눌리면 +1, -키만 눌리면 -1, 둘 다/아무것도 아니면 0
-if (k.ctrl) {                      // Ctrl을 누르고 있으면
-  c.tilt = axis(k.w, k.s);         //   W/S → 기울기 바꾸기
-  c.roll = axis(k.a, k.d);         //   A/D → 손목 회전
-} else {                           // 아니면
-  c.move_x = axis(k.w, k.s);       //   W/S → 앞/뒤
-  c.move_y = axis(k.a, k.d);       //   A/D → 왼쪽/오른쪽
+class KeyboardNode : public rclcpp::Node
+{
+public:
+  KeyboardNode() : Node("keyboard_node")                     // 생성자
+  {
+    rate_hz_ = declare_parameter("rate_hz", 50.0);            // 1초에 몇 번 키를 읽을지
+    move_pub_    = create_publisher<Vector3>("move_cmd", 10);         // 보낼 토픽 4개: 이동 방향
+    tilt_pub_    = create_publisher<Int8MultiArray>("tilt_cmd", 10);  //   기울기 + 유지 켜짐 여부
+    roll_pub_    = create_publisher<Int8>("roll_cmd", 10);            //   손목 회전
+    gripper_pub_ = create_publisher<Int8>("gripper_cmd", 10);         //   그리퍼
+  }
+
+  int run()                                                   // 메인 반복 함수
+  {
+    win = glfwCreateWindow(520, 180, ...);                    // 키 입력 창 만들기
+    while (ROS가 켜져 있음 && 창이 안 닫힘) {
+      KeyState k = read_keys(win);                            // 1) 키 읽기
+      if (T가 방금 눌림) hold_ = !hold_;                       //    T는 누르는 순간에만 유지 켜기/끄기
+      Commands c = interpret(k);                              // 2) 키 → 명령
+      publish(c);                                             // 3) 토픽으로 보내기
+      draw(win, k, c);                                        // 4) 창 색·제목 바꾸기
+      rate.sleep();                                           // 1/50초 쉬기
+    }
+    publish(Commands{});                                      // 끝나기 전에 "정지" 명령 한 번
+  }
+
+private:
+  KeyState read_keys(GLFWwindow * win) const                  // 키 상태 읽기 함수
+  {
+    k.focused = 창이_선택됐나(win);
+    if (!k.focused) return k;                    // 선택이 풀리면 "아무 키도 안 눌림" → 로봇 정지
+    k.w = 눌렸나(W);  k.s = 눌렸나(S);  ...        // 키마다 눌림(true) / 뗌(false)
+    k.ctrl = 눌렸나(왼쪽 Ctrl) || 눌렸나(오른쪽 Ctrl);
+    return k;
+  }
+
+  static Commands interpret(const KeyState & k)               // 키 → 명령 번역 함수
+  {                                // axis(+키, -키): +키만 → +1, -키만 → -1, 그 외 → 0
+    if (k.ctrl) { c.tilt   = axis(k.w, k.s);  c.roll   = axis(k.a, k.d); }   // Ctrl 조합
+    else        { c.move_x = axis(k.w, k.s);  c.move_y = axis(k.a, k.d); }   // 이동
+    c.move_z  = axis(k.up, k.down);                           // ↑/↓ 위/아래
+    c.gripper = axis(k.right, k.left);                        // →/← 열기/닫기
+    return c;
+  }
+
+  void publish(const Commands & c) { ... }    // 명령 4종류를 각 토픽에 발행
+  void draw(...) { ... }                      // 창 색: 회색(선택 안 됨) / 파랑(대기) / 초록(동작)
+};
+
+int main(int argc, char ** argv)
+{
+  rclcpp::init(argc, argv);
+  int rc = std::make_shared<KeyboardNode>()->run();           // 노드를 만들고 run() 실행
+  rclcpp::shutdown();
+  return rc;
 }
-c.move_z  = axis(k.up, k.down);    // ↑/↓ → 위/아래
-c.gripper = axis(k.right, k.left); // →/← → 그리퍼 열기/닫기
 ```
 
 | 키 | 동작 |
@@ -152,43 +220,78 @@ c.gripper = axis(k.right, k.left); // →/← → 그리퍼 열기/닫기
 | 답의 개수 | 항상 1개 | 0개(닿지 않음), 1개, 2개(팔꿈치 위/아래) |
 | 쓰는 곳 | 시작할 때 현재 위치 계산, 화면 그리기 | 키로 움직일 때마다 |
 
-📄 `kinematics.hpp` — `inverse()`: 역기구학 함수 (위치 → 각도)
+📄 `kinematics.hpp` — `inverse()`: 역기구학 함수 (위치 → 각도). 노드가 아니라 공식만 모아 둔 파일이다.
+
 ```cpp
-r   = sqrt(x*x + y*y);          // 위에서 본 수평 거리
-pan = atan2(y, x);              // 몸통 회전 각: 목표 쪽 방향
-rr  = r - 어깨_앞쪽_거리;        // 어깨를 원점으로 옮긴 좌표 (앞쪽)
-zz  = z - 어깨_높이;             //                         (위쪽)
+// 손목 위치 p 를 받아 관절 각도를 돌려준다. 닿지 않으면 "값 없음(nullopt)"을 돌려준다
+inline std::optional<ArmAngles> inverse(const ArmGeometry & g, const Vec3 & p)
+{
+  r   = sqrt(x*x + y*y);          // 위에서 본 수평 거리
+  pan = atan2(y, x);              // 몸통 회전 각: 목표 쪽 방향
+  rr  = r - 어깨_앞쪽_거리;        // 어깨를 원점으로 옮긴 좌표 (앞쪽)
+  zz  = z - 어깨_높이;             //                         (위쪽)
 
-// 코사인 법칙: 세 변(상완, 전완, 어깨~목표 거리)으로 팔꿈치 각의 cos 값을 구한다
-c = (rr*rr + zz*zz - 상완*상완 - 전완*전완) / (2 * 상완 * 전완);
-if (c < -1 || c > 1) return 실패;   // cos 값이 이 범위 밖이면 삼각형이 안 됨 = 닿지 않음
+  // 코사인 법칙: 세 변(상완, 전완, 어깨~목표 거리)으로 팔꿈치 각의 cos 값을 구한다
+  c = (rr*rr + zz*zz - 상완*상완 - 전완*전완) / (2 * 상완 * 전완);
+  if (c < -1 || c > 1) return std::nullopt;   // 삼각형이 안 만들어짐 = 닿지 않음
 
-elbow = -acos(c);                   // 팔꿈치 각 (− 를 붙여서 "팔꿈치 위" 쪽 답을 고른다)
-lift  = atan2(zz, rr)               // 어깨 각 = 목표를 바라보는 각
-      - atan2(전완*sin(elbow), 상완 + 전완*cos(elbow));   //   − 삼각형 안쪽 각
+  elbow = -acos(c);                           // 팔꿈치 각 ( − 를 붙여 "팔꿈치 위" 쪽 답을 고른다)
+  lift  = atan2(zz, rr)                       // 어깨 각 = 목표를 바라보는 각
+        - atan2(전완*sin(elbow), 상완 + 전완*cos(elbow));   //        − 삼각형 안쪽 각
+  return ArmAngles{pan, lift, elbow};
+}
 ```
 
 **닿지 않는 곳이면?** 그 이동은 하지 않는다. 대각선으로 움직이다가 한쪽만 막혔다면 **막히지 않은 방향으로는 계속** 움직인다(벽을 따라 미끄러지듯).
 
-📄 `ik_node.cpp` — `on_timer()`: 1초에 50번 실행되는 반복 함수
-```cpp
-v = 받은_방향_명령;                       // (x, y, z) 각각 -1 / 0 / +1
-step = 속도 * 주기 / 길이(v);             // 대각선이어도 같은 속도가 되도록 나눈다
-d = v * step;                            // 이번에 움직일 거리
-if (!try_move(d)) {                      // 한꺼번에 움직일 수 없으면
-  try_move(x만) | try_move(y만) | try_move(z만);   // 축 하나씩 따로 시도 → 막힌 방향만 멈춤
-}
-발행("arm_target", 몸통회전, 어깨, 팔꿈치);    // 계산한 각도를 다음 노드로 보낸다
-```
+📄 `ik_node.cpp` — 노드 전체 구조
 
-📄 `ik_node.cpp` — `try_move()`: 목표를 옮겨 보고 괜찮으면 확정하는 함수
 ```cpp
-후보 = 목표 + d;
-각도 = inverse(후보);                     // 역기구학
-if (각도 없음) return false;              // 닿지 않음 → 이동 안 함
-if (작업 영역 밖 또는 관절 한계 넘음) return false;
-목표 = 후보;  현재_각도 = 각도;            // 문제 없으면 확정
-return true;
+class IkNode : public rclcpp::Node
+{
+public:
+  IkNode() : Node("ik_node")                                    // 생성자
+  {
+    geo_ = 팔 길이, 어깨 높이 (파라미터);                          // 설정 읽기
+    ws_min_, ws_max_ = 작업 영역 상자;   move_speed_ = 0.05;       //   (m, m/s)
+    limits_ = 관절 한계;
+    move_sub_ = create_subscription<Vector3>("move_cmd", 10,      // ①의 방향 명령 받기
+                  [](m) { move_ = m (받은 시각도 같이 저장); });
+    js_sub_   = create_subscription<JointState>("joint_states", 10, on_joint_state);  // 피드백 받기
+    arm_pub_  = create_publisher<JointState>("arm_target", 10);   // 계산한 팔 각도 보내기
+    timer_    = create_wall_timer(0.02초, on_timer);
+  }
+
+private:
+  void on_joint_state(const JointState & m)        // 피드백이 올 때마다: 순기구학으로 지금 손 위치 계산
+  {
+    p = forward(geo_, 현재_각도);
+    if (!initialized_) { target_ = p;  initialized_ = true; }   // 처음 한 번: 목표 = 지금 손 위치
+  }
+
+  void on_timer()                                  // 1초에 50번: 목표 옮기기 + 역기구학
+  {
+    if (!initialized_) return;                     // 피드백을 받기 전에는 아무것도 안 함
+    v = 방향_명령;                                  // 0.3초 넘게 새 명령이 없으면 0 (타임아웃)
+    d = v * move_speed_ * 주기 / 길이(v);           // 대각선이어도 같은 속도
+    if (!try_move(d))                              // 한꺼번에 안 되면
+      try_move(x만) | try_move(y만) | try_move(z만);   //   축 하나씩 → 막힌 방향만 멈춤
+    arm_pub_->publish(몸통회전, 어깨, 팔꿈치);
+  }
+
+  bool try_move(const Vec3 & d)                    // 목표를 d 만큼 옮겨 보고, 괜찮을 때만 확정
+  {
+    cand = target_ + d;
+    sol  = inverse(geo_, cand);                    // 역기구학
+    if (!sol) return false;                        // 닿지 않음
+    if (violation(cand, *sol) > 0 && 지금보다 나아지지 않음) return false;   // 영역·한계 밖
+    target_ = cand;  angles_ = *sol;  return true;
+  }
+
+  double violation(const Vec3 & p, const ArmAngles & a) const { ... }  // 작업 영역·관절 한계를 벗어난 양 (안이면 0)
+};
+
+int main(...) { rclcpp::init(...); rclcpp::spin(std::make_shared<IkNode>()); rclcpp::shutdown(); }
 ```
 
 ---
@@ -207,25 +310,75 @@ return true;
 - `T`로 끄면 Ctrl+W/S가 손목 관절을 직접 돌린다. 켜고 끌 때 지금 각도를 이어받아서 손목이 튀지 않는다.
 - 손목이 돌 수 있는 한계에 걸리면 **위치 이동이 우선**이고, 손목은 한계에서 멈춘다.
 
-📄 `wrist_node.cpp` — `on_timer()`: 손목 각도 계산 함수
+📄 `wrist_node.cpp` — 노드 전체 구조
+
 ```cpp
-step = 기울기_명령(-1/0/+1) * 기울기_속도 * 주기;
-if (기울기_유지_켜짐) {
-  기울기 += step;                                   // Ctrl+W/S로 원하는 기울기를 바꾼다
-  손목 = 한계안으로(기울기 - (어깨 + 팔꿈치));          // 핵심 식: 앞 관절이 돈 만큼 빼 준다
-} else {
-  손목 = 한계안으로(손목 + step);                     // 꺼져 있으면 손목 관절을 직접 돌린다
-}
-발행("wrist_flex_target", 손목);
+class WristNode : public rclcpp::Node
+{
+public:
+  WristNode() : Node("wrist_node")                              // 생성자
+  {
+    tilt_speed_ = 0.8;   hold_ = 기울기_유지_기본값(켜짐);   limits_ = 관절 한계;
+    tilt_sub_ = create_subscription<Int8MultiArray>("tilt_cmd", 10,   // ①: [기울기 방향, 유지 켜짐?]
+                  [](m) { tilt_dir_ = m[0];  set_hold(m[1]); });
+    arm_sub_  = create_subscription<JointState>("arm_target", 10,     // ②: 어깨·팔꿈치 목표 각도
+                  [](m) { arm_sum_ = 어깨 + 팔꿈치; });
+    js_sub_   = create_subscription<JointState>("joint_states", 10,   // 피드백: 시작할 때 한 번만 사용
+                  [](m) { 손목 = 현재_손목;  기울기 = 어깨 + 팔꿈치 + 손목;  initialized_ = true; });
+    flex_pub_ = create_publisher<Float64>("wrist_flex_target", 10);
+    timer_    = create_wall_timer(0.02초, on_timer);
+  }
+
+private:
+  void set_hold(bool hold)                       // 유지 켜기/끄기. 바꾸는 순간 지금 각도를 이어받는다
+  {
+    if (켜짐으로 바뀜) 기울기 = arm_sum_ + 손목;    // → 켜는 순간 손목이 튀지 않음
+  }
+
+  void on_timer()                                // 1초에 50번: 손목 각도 계산
+  {
+    step = tilt_dir_ * tilt_speed_ * 주기;        // Ctrl+W/S 명령 (0.3초 끊기면 0)
+    if (hold_) {
+      if (손목이 그 방향 한계에 아직 안 걸림) 기울기 += step;   // 원하는 기울기 바꾸기
+      손목 = 한계안으로(기울기 - arm_sum_);                    // 핵심 식: 앞 관절이 돈 만큼 빼 준다
+    } else {
+      손목 = 한계안으로(손목 + step);                          // 꺼져 있으면 손목 관절을 직접 돌린다
+    }
+    flex_pub_->publish(손목);
+  }
+};
 ```
+
 (어깨·팔꿈치 각은 ②가 보낸 값을 받아서 쓴다. 지도의 ② → ③ 화살표)
 
 **손목 회전, 그리퍼 (`direct_node`):** 다른 관절과 상관이 없어서 **직접 제어**한다. 키를 누르는 동안 일정한 속도로 각도를 바꾼다. 둘이 같은 방식이라 노드 하나에 같이 넣었다.
 
-📄 `direct_node.cpp` — `on_timer()`
+📄 `direct_node.cpp` — 노드 전체 구조
+
 ```cpp
-회전   = 한계안으로(회전   + 회전_명령   * 회전_속도   * 주기);   // 초당 1.5 rad(약 86°)
-그리퍼 = 한계안으로(그리퍼 + 그리퍼_명령 * 그리퍼_속도 * 주기);   // 0(닫힘) ~ 100(열림)
+class DirectNode : public rclcpp::Node
+{
+public:
+  DirectNode() : Node("direct_node")
+  {
+    roll_speed_ = 1.5;   gripper_speed_ = 60;   limits_ = 관절 한계;
+    roll_sub_    = create_subscription<Int8>("roll_cmd", 10, ...);      // ①: 회전 방향
+    gripper_sub_ = create_subscription<Int8>("gripper_cmd", 10, ...);   // ①: 그리퍼 방향
+    js_sub_      = create_subscription<JointState>("joint_states", 10,  // 피드백: 시작 값으로 한 번만
+                     [](m) { 회전 = 현재_회전;  그리퍼 = 현재_그리퍼;  initialized_ = true; });
+    roll_pub_    = create_publisher<Float64>("roll_target", 10);
+    gripper_pub_ = create_publisher<Float64>("gripper_target", 10);
+    timer_       = create_wall_timer(0.02초, on_timer);
+  }
+
+private:
+  void on_timer()                                                     // 1초에 50번
+  {
+    회전   = 한계안으로(회전   + 회전_방향   * roll_speed_    * 주기);   // 초당 1.5 rad(약 86°)
+    그리퍼 = 한계안으로(그리퍼 + 그리퍼_방향 * gripper_speed_ * 주기);   // 0(닫힘) ~ 100(열림)
+    roll_pub_->publish(회전);   gripper_pub_->publish(그리퍼);
+  }
+};
 ```
 
 ---
@@ -241,15 +394,42 @@ if (기울기_유지_켜짐) {
 | 모든 목표가 다 들어온 뒤에 시작 | 준비 확인 | 일부 관절만 엉뚱한 값으로 움직이지 않게 |
 | 명령이 0.3초 끊기면 그 동작을 멈춤 (②③ 노드) | 타임아웃 (워치독) | 키보드 프로그램이 멈춰도 계속 움직이지 않게 |
 
-📄 `merge_node.cpp` — `on_timer()`: 6개 관절 명령을 만드는 함수
+📄 `merge_node.cpp` — 노드 전체 구조
+
 ```cpp
-if (4종류 목표를 아직 다 못 받음) return;            // 준비 확인
-for (관절 j = 0 ~ 5) {
-  목표[j] = clamp(받은_목표[j], 최소[j], 최대[j]);   // 관절 한계 밖이면 한계값으로 자른다
-  최대변화 = 최대속도 * 주기;                         // 이번 주기에 움직여도 되는 양
-  명령[j] += clamp(목표[j] - 명령[j], -최대변화, +최대변화);   // 목표 쪽으로 최대변화만큼만 다가간다
-}
-발행("joint_command", 명령 6개);
+class MergeNode : public rclcpp::Node
+{
+public:
+  MergeNode() : Node("merge_node")
+  {
+    max_joint_speed_ = 1.5;   max_gripper_speed_ = 100;   limits_ = 관절 한계;
+    arm_sub_     = create_subscription<JointState>("arm_target", 10,      // ②: 팔 3개
+                     [](m) { desired_[몸통, 어깨, 팔꿈치] = m;  got_[0] = true; });
+    flex_sub_    = scalar_sub("wrist_flex_target", 손목,  1);   // ③: 손목
+    roll_sub_    = scalar_sub("roll_target",       회전,  2);   // ③: 회전
+    gripper_sub_ = scalar_sub("gripper_target",    그리퍼, 3);  // ③: 그리퍼
+    cmd_pub_ = create_publisher<JointState>("joint_command", 10);
+    timer_   = create_wall_timer(0.02초, on_timer);
+  }
+
+private:
+  // 숫자 하나짜리 토픽 구독을 만들어 주는 도우미 함수 (같은 코드를 3번 쓰지 않으려고)
+  auto scalar_sub(토픽, 관절, 번호)
+  {
+    return create_subscription<Float64>(토픽, 10, [](m) { desired_[관절] = m;  got_[번호] = true; });
+  }
+
+  void on_timer()                                        // 1초에 50번: 6개 관절 명령 만들기
+  {
+    if (got_ 4개 중 하나라도 false) return;               // 준비 확인: 다 받기 전에는 안 보냄
+    for (관절 j = 0 ~ 5) {
+      목표 = clamp(desired_[j], 최소[j], 최대[j]);         // 관절 한계 밖이면 한계값으로 자른다
+      최대변화 = 최대속도 * 주기;                           // 이번 주기에 움직여도 되는 양
+      command_[j] += clamp(목표 - command_[j], -최대변화, +최대변화);   // 목표 쪽으로 그만큼만
+    }
+    cmd_pub_->publish(command_ 6개);
+  }
+};
 ```
 
 ---
@@ -267,17 +447,53 @@ for (관절 j = 0 ~ 5) {
 - 역기구학 공식은 **수평을 0°**로 본다.
 - 그래서 **기준 자세**를 하나 정하고(상완 세움, 전완 수평, 손목 일자) 그때의 모터 각도를 저장했다. 그 뒤에는 "기준에서 몇 도 움직였나"만 계산하면 된다. 모터마다 도는 방향이 반대인 경우도 있어서 방향 부호(+1 또는 −1)도 정했다.
 
-📄 `driver_node.py` — `to_model()`: 모터 각도 → 계산용 각도 (읽을 때)
-```python
-for i in range(5):    # 그리퍼를 뺀 관절 5개
-    계산용[i] = 기준자세_계산용[i] + 방향[i] * 라디안으로(모터각[i] - 기준자세_모터각[i])
-계산용[5] = 모터각[5]  # 그리퍼는 0~100 값을 그대로 쓴다
-```
+📄 `driver_node.py` — 노드 전체 구조 (Python)
 
-📄 `driver_node.py` — `to_motor()`: 계산용 각도 → 모터 각도 (보낼 때, 위 식을 거꾸로)
 ```python
-for i in range(5):
-    모터각[i] = 기준자세_모터각[i] + 방향[i] * 도로(계산용[i] - 기준자세_계산용[i])
+def connect_robot(port, robot_id, calibration_dir, ...):  # LeRobot 라이브러리로 로봇에 연결
+    robot = SO101Follower(설정)        # 포트, 캘리브레이션 파일 위치, 각도 단위 = 도
+    robot.connect()
+    return robot
+
+class DriverNode(Node):                # ROS 2 Python 노드 = Node 를 물려받은 클래스
+    def __init__(self):                # 생성자
+        super().__init__('driver_node')
+        기준자세_계산용, 기준자세_모터각, 방향 = 파라미터 읽기
+        if use_mock:                   # 가상 로봇 모드
+            self.mock_state = 기준 자세
+        else:
+            self.robot = connect_robot(...)
+            if read_only: 토크 끄기      # 측정 모드: 손으로 움직일 수 있게
+            else: 모터 목표 = 지금 위치    # 켜질 때 튀지 않게
+        self.state_pub = self.create_publisher(JointState, 'joint_states', 10)      # 피드백 보내기
+        self.create_subscription(JointState, 'joint_command', self.on_command, 10)  # ④의 명령 받기
+        self.create_timer(1 / 50, self.on_timer)
+
+    def to_model(self, deg):           # 모터 각도 → 계산용 각도 (읽을 때)
+        for i in range(5):             #   그리퍼를 뺀 관절 5개
+            계산용[i] = 기준자세_계산용[i] + 방향[i] * 라디안(deg[i] - 기준자세_모터각[i])
+        계산용[5] = deg[5]             #   그리퍼는 0~100 그대로
+
+    def to_motor(self, model):         # 계산용 각도 → 모터 각도 (보낼 때, 위 식을 거꾸로)
+        for i in range(5):
+            모터각[i] = 기준자세_모터각[i] + 방향[i] * 도(model[i] - 기준자세_계산용[i])
+
+    def on_command(self, msg):         # ④의 명령이 오면 받아 두기만 한다
+        self.command = 받은 6개 각도
+
+    def on_timer(self):                # 1초에 50번: 읽고, 쓰고, 피드백 발행
+        if use_mock:
+            위치 = self.command          # 가상: 받은 명령이 곧 현재 위치
+        else:
+            위치 = self.to_model(self.robot.get_observation())   # 모터에서 현재 각도 읽기
+            self.robot.send_action(self.to_motor(self.command))  # 모터에 명령 쓰기
+        self.state_pub.publish(위치)
+
+def main():
+    rclpy.init()
+    node = DriverNode()
+    rclpy.spin(node)                   # Ctrl+C 까지 콜백·타이머 반복
+    node.close()                       # 로봇 연결 끊기
 ```
 
 **기타**
@@ -295,13 +511,45 @@ for i in range(5):
 - 실행 옵션으로 켤 때만 동작한다. 평소에는 아예 실행하지 않아서 가볍다.
 - 가상 로봇 모드와 함께 켜면 **로봇 없이 시뮬레이션**만 돌려 볼 수 있다.
 
-📄 `kinematics.hpp` — `arm_chain()`: 팔 모양 점 6개 계산 (순기구학과 같은 식)
+📄 `viz_node.cpp` — 노드 전체 구조
+
 ```cpp
-어깨   = (어깨_앞쪽_거리, 어깨_높이);
-팔꿈치 = 어깨   + 상완 길이 × (cos 어깨각, sin 어깨각);
-손목   = 팔꿈치 + 전완 길이 × (cos(어깨각+팔꿈치각), sin(어깨각+팔꿈치각));
-그리퍼끝 = 손목 + 그리퍼 길이 × (cos 기울기, sin 기울기);
-// 옆에서 본 점들을 몸통 회전 각만큼 돌려서 3D 점으로 만든다 → 선으로 이어 그린다
+class VizNode : public rclcpp::Node
+{
+public:
+  VizNode() : Node("viz_node")
+  {
+    geo_ = 팔 길이;   gripper_length_ = 0.10;
+    pub_ = create_publisher<MarkerArray>("arm_markers", 10);    // RViz가 받아서 그리는 도형 목록
+    sub_ = create_subscription<JointState>("joint_states", 10, on_joint_state);
+  }                                     // 타이머 없음: 피드백이 올 때마다 다시 그린다
+
+private:
+  void on_joint_state(const JointState & m)
+  {
+    chain = arm_chain(geo_, 각도, 손목, gripper_length_);   // 팔 모양 점 6개 (아래 함수)
+    links  = 선(LINE_STRIP): chain 점을 차례로 잇는다, 하늘색
+    joints = 공(SPHERE_LIST): 관절 위치, 흰색
+    text   = 글자 "grip=30": 그리퍼 끝 위
+    pub_->publish({links, joints, text});
+  }
+  Marker base_marker(int id, int type) const { ... }   // 도형 공통 설정 (기준 좌표 = 로봇 바닥)
+  static ColorRGBA color(float r, float g, float b) { ... }   // 색 만들기
+};
+```
+
+📄 `kinematics.hpp` — `arm_chain()`: 팔 모양 점 6개 계산 (순기구학과 같은 식)
+
+```cpp
+inline std::array<Vec3, 6> arm_chain(const ArmGeometry & g, const ArmAngles & a,
+                                     double wrist_flex, double gripper_length)
+{
+  어깨     = (어깨_앞쪽_거리, 어깨_높이);
+  팔꿈치   = 어깨   + 상완 길이 × (cos 어깨각, sin 어깨각);
+  손목     = 팔꿈치 + 전완 길이 × (cos(어깨각+팔꿈치각), sin(어깨각+팔꿈치각));
+  그리퍼끝 = 손목   + 그리퍼 길이 × (cos 기울기, sin 기울기);
+  return {바닥, 기둥 위, 어깨, 팔꿈치, 손목, 그리퍼끝};   // 몸통 회전 각만큼 돌려서 3D 점으로
+}
 ```
 
 ---
