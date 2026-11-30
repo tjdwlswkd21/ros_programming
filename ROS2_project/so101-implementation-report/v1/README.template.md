@@ -9,7 +9,7 @@
 
 아래 영상은 모두 **실제 노드를 가상 로봇 모드로 실행하고, 키 입력 창에 실제 키를 눌러서 기록한 것**이다.
 빨간 화살표 = 이동 입력, 보라 화살표 = 기울기·회전·그리퍼 입력, 관절 옆 숫자 = 실시간 각도.
-코드는 모두 실제 소스의 함수 전체를 그대로 옮긴 것이다 (📄 링크 = 원본 위치).
+코드 그림의 줄은 모두 실제 소스에서 그대로 가져온 것이다 (왼쪽 숫자 = 줄 번호).
 
 ---
 
@@ -21,15 +21,9 @@
 - 올리는 쪽은 누가 읽는지 모른다 → 드라이버를 가짜로 바꿔도 다른 노드는 그대로 동작한다.
 - 모든 노드가 1초에 50번 최신 값을 올리고, ②③ 노드는 0.3초 동안 새 명령이 없으면 그 동작을 멈춘다.
 
-## 전체 데이터 흐름
-
-![데이터 흐름](images/flow_all.png)
-
 ---
 
 ## ① 입력 — 키를 방향 명령으로
-
-![받는 것 → 보내는 것](images/io_keyboard.png)
 
 ![입력](images/sim_keyboard.gif)
 
@@ -37,36 +31,30 @@
 - `axis()`: 두 키를 방향 하나로 (W만 → +1, S만 → −1, 둘 다·없음 → 0)
 - `interpret()`: Ctrl 을 누르고 있으면 W/S·A/D 가 기울기·회전, 아니면 이동
 
-{{code so101_teleop/src/keyboard_node.cpp 42}}
+**코드 속 데이터 흐름**
 
-{{code so101_teleop/src/keyboard_node.cpp 138}}
+![keyboard 코드 흐름](images/code_keyboard.png)
+
+전체 코드: [`keyboard_node.cpp`](../../so101-ros2-ws/src/so101_teleop/src/keyboard_node.cpp)
 
 ---
 
 ## ② 위치 제어 — 역기구학
-
-![받는 것 → 보내는 것](images/io_ik.png)
 
 ![위치 제어](images/sim_ik.gif)
 
 - 처음 한 번 `on_joint_state()`: 현재 각도로 **순기구학** → 목표 = 지금 손 위치 (켜자마자 튀지 않게)
 - 1초에 50번 `on_timer()`: 목표 += 방향 × 속도 → `try_move()` 가 **역기구학**으로 각도 계산, 닿지 않거나 영역 밖이면 거부 → 축별로 다시 시도
 
-{{code so101_teleop/src/ik_node.cpp 86}}
+**코드 속 데이터 흐름**
 
-{{code so101_teleop/src/ik_node.cpp 118}}
+![ik 코드 흐름](images/code_ik.png)
 
-{{code so101_teleop/src/ik_node.cpp 190}}
-
-**역기구학** — 위에서 보면 방향(`atan2`), 옆에서 보면 어깨·팔꿈치·손목 삼각형 → 코사인 법칙
-
-{{code so101_teleop/include/so101_teleop/kinematics.hpp 84}}
+전체 코드: [`ik_node.cpp`](../../so101-ros2-ws/src/so101_teleop/src/ik_node.cpp)
 
 ---
 
 ## ③ 손목 — 기울기 유지
-
-![받는 것 → 보내는 것](images/io_wrist.png)
 
 ![기울기 유지](images/sim_wrist.gif)
 
@@ -74,66 +62,68 @@
 
 - 유지 **ON**: 손목 = 기울기 − (어깨 + 팔꿈치) → 팔이 움직여도 손 기울기 그대로. **OFF**: 손목 관절을 직접 돌림
 
-{{code so101_teleop/src/wrist_node.cpp 79}}
+**코드 속 데이터 흐름**
+
+![wrist 코드 흐름](images/code_wrist.png)
+
+전체 코드: [`wrist_node.cpp`](../../so101-ros2-ws/src/so101_teleop/src/wrist_node.cpp)
 
 ---
 
 ## ③ 손목 회전 · 그리퍼
 
-![받는 것 → 보내는 것](images/io_direct.png)
-
 ![회전·그리퍼](images/sim_direct.gif)
 
 - 누르는 동안 값 += 방향 × 속도 × 0.02초, 관절 한계 안으로 자른다
 
-{{code so101_teleop/src/direct_node.cpp 50}}
+**코드 속 데이터 흐름**
+
+![direct 코드 흐름](images/code_direct.png)
+
+전체 코드: [`direct_node.cpp`](../../so101-ros2-ws/src/so101_teleop/src/direct_node.cpp)
 
 ---
 
 ## ④ 통합·안전 — 여러 입력을 하나로
 
-![받는 것 → 보내는 것](images/io_merge.png)
-
 ![동시 입력](images/sim_merge.gif)
 
 - 목표 4종류를 모두 받은 뒤 시작 → 관절 한계로 자르기 → 한 주기에 바뀌는 양 제한(초당 1.5 rad) → 6개 묶어서 보냄
 
-{{code so101_teleop/src/merge_node.cpp 55}}
+**코드 속 데이터 흐름**
+
+![merge 코드 흐름](images/code_merge.png)
+
+전체 코드: [`merge_node.cpp`](../../so101-ros2-ws/src/so101_teleop/src/merge_node.cpp)
 
 ---
 
 ## ⑤ 드라이버 — 계산용 각도 ↔ 모터 각도
 
-![받는 것 → 보내는 것](images/io_driver.png)
-
 - 모터 각도(LeRobot, 도)와 계산용 각도(라디안)는 0점·방향이 다르다 → **기준 자세**에서 잰 값과 방향 부호로 변환
 - 가상 모드(`use_mock`)에서는 모터 대신 받은 명령을 그대로 현재 각도로 돌려준다 (위 영상들이 이 모드)
 
-{{code so101_driver/so101_driver/driver_node.py 124}}
+**코드 속 데이터 흐름**
 
-{{code so101_driver/so101_driver/driver_node.py 129}}
+![driver 코드 흐름](images/code_driver.png)
 
-{{code so101_driver/so101_driver/driver_node.py 106}}
-
-{{code so101_driver/so101_driver/driver_node.py 114}}
+전체 코드: [`driver_node.py`](../../so101-ros2-ws/src/so101_driver/so101_driver/driver_node.py)
 
 ---
 
 ## ⑥ 모니터링 — 화면 표시 (`debug:=true` 일 때만)
 
-![받는 것 → 보내는 것](images/io_viz.png)
-
 - 현재 각도로 팔 모양 점 6개를 계산(순기구학과 같은 식)해 선·공·글자로 그린다. 위 영상의 팔도 같은 식으로 그렸다.
 
-{{code so101_teleop/src/viz_node.cpp 35}}
+**코드 속 데이터 흐름**
 
-{{code so101_teleop/include/so101_teleop/kinematics.hpp 51}}
+![viz 코드 흐름](images/code_viz.png)
+
+전체 코드: [`viz_node.cpp`](../../so101-ros2-ws/src/so101_teleop/src/viz_node.cpp)
 
 ---
 
 ## 추가 — 바닥 닿음 감지
-
-> ② 위치 제어 안에서 동작: **받음** `joint_states`(실제 각도), `wrist_flex_target`·`roll_target` → 명령한 그리퍼 끝과 실제 그리퍼 끝 비교 → `arm_target` 높이 조정
 
 ![바닥 닿음](images/sim_floor.gif)
 
@@ -142,11 +132,7 @@
 - 위로 2 cm 이상 올라가면 해제
 - 영상의 바닥은 가상 바닥이다 (`use_mock:=true mock_floor:=true`: 드라이버가 그리퍼 끝이 바닥 아래로 가는 명령을 따르지 않음)
 
-{{code so101_teleop/src/ik_node.cpp 162}}
-
-{{code so101_teleop/include/so101_teleop/kinematics.hpp 72}}
-
-{{code so101_driver/so101_driver/driver_node.py 97}}
+코드는 위 ② 위치 제어 그림의 **6 바닥 검사** 상자 (`check_contact()`).
 
 ---
 
