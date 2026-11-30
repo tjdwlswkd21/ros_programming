@@ -6,6 +6,7 @@
   python3 codeflow.py
 """
 import pathlib
+import itertools
 import re
 
 import matplotlib
@@ -24,8 +25,8 @@ MONO = ["DejaVu Sans Mono", "Malgun Gothic"]
 SANS = ["Malgun Gothic"]
 INK, GRAY, ORANGE, BLUE, CYAN, PURPLE = "#1f2937", "#9ca3af", "#ea580c", "#2563eb", "#0891b2", "#7c3aed"
 FS, LH = 11, 0.225
-COLX = [(0.25, 7.15), (9.05, 16.0)]   # 열 (왼쪽, 오른쪽) inch
-WIDTH = 17.2
+COLX = [(0.25, 6.85), (9.65, 16.25)]   # 열 (왼쪽, 오른쪽) inch
+WIDTH = 17.1
 MAXC = 62                               # 한 줄 최대 글자 (넘으면 다음 줄로 이어서)
 
 
@@ -90,7 +91,7 @@ def draw(name, path, title, boxes, flows, vars_, glossary=()):
             heights.append(LH + extra)
         h = 0.62 + sum(heights) + 0.1
         lay[bid] = (col, ycol[col], h, head, color, list(zip(rows, heights)), tag)
-        ycol[col] += h + 0.32
+        ycol[col] += h + 0.6
     H = max(ycol) + 0.05
     fig = plt.figure(figsize=(WIDTH, H), dpi=100)
     ax = fig.add_axes([0, 0, 1, 1])
@@ -139,38 +140,103 @@ def draw(name, path, title, boxes, flows, vars_, glossary=()):
                                  family=SANS, weight="bold")
                     label_end = lx + lt.get_window_extent(renderer=rend).width / fig.dpi
                 x += w
-    # 화살표
-    used_out, used_in, lane_n = {}, {}, {0: 0, 1: 0, "mid": 0}
-    for a, b, var, color in flows:
-        ca, ya0, ha = lay[a][:3]
-        cb, yb0, hb = lay[b][:3]
-        jo, ji = used_out.get(a, 0), used_in.get(b, 0)
-        used_out[a], used_in[b] = jo + 1, ji + 1
-        ya = ya0 + min(ha - 0.15, 0.62 + 0.3 * jo + 0.15)
-        yb = yb0 + 0.25 + 0.22 * ji
-        if ca != cb:
-            xa, xb = COLX[ca][1], COLX[cb][0]
-            lane = 7.45 + 0.27 * lane_n["mid"]
-            lane_n["mid"] += 1
-            pts = [(xa, ya), (lane, ya), (lane, yb), (xb, yb)]
-            lx, lha = xa + 0.08, "left"
+    # 화살표 -------------------------------------------------------------
+    order = {c: [bid for bid in lay if lay[bid][0] == c] for c in (0, 1)}
+    for c in (0, 1):
+        order[c].sort(key=lambda bid: lay[bid][1])
+    groups = {}                                   # 같은 곳에서 나가는 같은 값 = 하나로 나와서 갈라짐
+    for a, b, label, color in flows:
+        groups.setdefault((a, label, color), []).append(b)
+    out_n, in_n = {}, {}
+
+    def src_y(a):
+        col, y0, h = lay[a][:3]
+        j = out_n.get(a, 0)
+        out_n[a] = j + 1
+        return y0 + min(h - 0.15, 0.75 + 0.6 * j)
+
+    def dst_y(b):
+        col, y0, h = lay[b][:3]
+        j = in_n.get(b, 0)
+        in_n[b] = j + 1
+        return y0 + 0.3 + 0.24 * j
+
+    def seg(p, q, color, head=False):
+        ax.add_patch(FancyArrowPatch(p, q, arrowstyle="-|>" if head else "-", mutation_scale=17, color=color,
+                                     lw=2.4, shrinkA=0, shrinkB=0))
+
+    def put_label(x, y, label, color, ha="left"):
+        var, _, kor = label.partition("\n")
+        ax.text(x, y - 0.05, var, fontsize=11, color=color, weight="bold", ha=ha, va="bottom", family=MONO,
+                bbox=dict(fc="white", ec="none", pad=0.3))
+        if kor:
+            ax.text(x, y + 0.05, kor, fontsize=10.5, color=color, weight="bold", ha=ha, va="top", family=SANS,
+                    bbox=dict(fc="white", ec="none", pad=0.3))
+
+    cross, outside = [], []
+    for (a, label, color), bs in groups.items():
+        ca = lay[a][0]
+        if all(lay[b][0] == ca for b in bs) and len(bs) == 1:
+            b = bs[0]
+            seq = order[ca]
+            if seq.index(b) == seq.index(a) + 1:         # 바로 아래 상자: 곧은 화살표
+                x = COLX[ca][0] + 1.0
+                y1 = lay[a][1] + lay[a][2]
+                y2 = lay[b][1]
+                seg((x, y1), (x, y2), color, head=True)
+                var, _, kor = label.partition("\n")
+                ax.text(x + 0.12, (y1 + y2) / 2, f"{var}  {kor}", fontsize=11, color=color, weight="bold",
+                        va="center", family=SANS)
+                continue
+            outside.append((a, label, color, bs))
         else:
-            x = COLX[ca][1] if ca == 1 else COLX[ca][0]
-            sgn = 1 if ca == 1 else -1
-            lane = x + sgn * (0.22 + 0.22 * lane_n[ca])
-            lane_n[ca] += 1
-            pts = [(x, ya), (lane, ya), (lane, yb), (x, yb)]
-            lx, lha = (x - 0.08, "right") if ca == 1 else (x + 0.08, "left")
-        for i in range(3):
-            ax.add_patch(FancyArrowPatch(pts[i], pts[i + 1], arrowstyle="-|>" if i == 2 else "-",
-                                         mutation_scale=17, color=color, lw=2.4, shrinkA=0, shrinkB=0))
-        if ca != cb:
-            ax.text(lx, ya - 0.05, var, fontsize=11, color=color, weight="bold", ha=lha,
-                    va="bottom", family=MONO, bbox=dict(fc="white", ec="none", pad=0.4))
-        else:  # 같은 열: 바깥 세로 선 옆에 세로 글씨
-            ax.text(lane + (0.06 if ca == 1 else -0.06), (ya + yb) / 2, var, fontsize=10.5, color=color,
-                    weight="bold", rotation=270 if ca == 1 else 90, ha="left" if ca == 1 else "right",
-                    va="center", family=MONO)
+            cross.append((a, label, color, bs))
+    # 가운데 통로: 겹침이 가장 적은 순서로 레인 배정
+    cflows = []
+    for a, label, color, bs in cross:
+        ya = src_y(a)
+        cflows.append((a, label, color, bs, ya, [dst_y(b) for b in bs]))
+    gap0, gap1 = COLX[0][1], COLX[1][0]
+    lanes = [gap1 - 0.3 - 0.22 * k for k in range(len(cflows))]
+
+    def crossings(assign):
+        n = 0
+        segs = []
+        for (a, label, color, bs, ya, ybs), lx in zip(cflows, assign):
+            segs.append(((gap0, ya), (lx, ya), (lx, min([ya] + ybs)), (lx, max([ya] + ybs)), [(lx, yb) for yb in ybs]))
+        for i, j in itertools.permutations(range(len(segs)), 2):
+            (s0, s1, v0, v1, ends) = segs[i]
+            (t0, t1, w0, w1, ends2) = segs[j]
+            hs = [(s0[0], s1[0], s0[1])] + [(e[0], gap1, e[1]) for e in ends]
+            for hx0, hx1, hy in hs:
+                if min(hx0, hx1) < w0[0] < max(hx0, hx1) and w0[1] < hy < w1[1]:
+                    n += 1
+        return n
+    best = min(itertools.permutations(lanes), key=crossings) if cflows else []
+    for (a, label, color, bs, ya, ybs), lx in zip(cflows, best):
+        seg((gap0, ya), (lx, ya), color)
+        seg((lx, min([ya] + ybs)), (lx, max([ya] + ybs)), color)
+        for b, yb in zip(bs, ybs):
+            xb = COLX[lay[b][0]][0]
+            seg((lx, yb), (xb, yb), color, head=True)
+        put_label(gap0 + 0.08, ya, label, color)
+    # 같은 열, 떨어진 상자: 바깥 통로
+    side_n = {0: 0, 1: 0}
+    for a, label, color, bs in outside:
+        ca = lay[a][0]
+        ya = src_y(a)
+        x = COLX[ca][1] if ca == 1 else COLX[ca][0]
+        sg = 1 if ca == 1 else -1
+        lx = x + sg * (0.25 + 0.25 * side_n[ca])
+        side_n[ca] += 1
+        ybs = [dst_y(b) for b in bs]
+        seg((x, ya), (lx, ya), color)
+        seg((lx, min([ya] + ybs)), (lx, max([ya] + ybs)), color)
+        for yb in ybs:
+            seg((lx, yb), (x, yb), color, head=True)
+        var, _, kor = label.partition("\n")
+        ax.text(lx + sg * 0.07, (ya + max(ybs)) / 2, f"{var}  {kor}", fontsize=10.5, color=color, weight="bold",
+                rotation=270 if ca == 1 else 90, ha="left" if ca == 1 else "right", va="center", family=SANS)
     fig.savefig(OUT / f"code_{name}.png")
     plt.close(fig)
     print("saved", name, f"{WIDTH}x{H:.1f}in")
@@ -188,7 +254,7 @@ draw("keyboard", T + "keyboard_node.cpp", "① 입력 (keyboard_node.cpp) — �
     ("K2", 1, "2  키 → 방향 (+1 / 0 / -1)", ORANGE, [42, (140, 149)], ""),
     ("K3", 1, "3  보내기", ORANGE, [(155, 159), (162, 163), (166, 167), (170, 171)],
      "→ move_cmd · tilt_cmd · roll_cmd · gripper_cmd"),
-], [("K1", "K2", "k", ORANGE), ("K2", "K3", "c", ORANGE)],
+], [("K1", "K2", "k\n키 상태", ORANGE), ("K2", "K3", "c\n명령 +1 / 0 / -1", ORANGE)],
     ["k", "c", "k.focused", "move", "tilt", "roll", "gripper", "hold_"],
     [("k", "키 상태 (키마다 눌림/안 눌림)"), ("k.focused", "키 입력 창이 선택됐나"),
      ("c", "명령 (+1 / 0 / -1)"), 
@@ -206,9 +272,10 @@ draw("ik", T + "ik_node.cpp", "② 위치 제어 (ik_node.cpp) — 코드 속 �
     ("C", 1, "5  옮겨 보기 — 역기구학", ORANGE, [192, 193, (201, 202)], ""),
     ("G", 1, "6  바닥 검사 — 닿았으면 목표를 올림", ORANGE, [167, 168, 170, (182, 185)], ""),
     ("D", 1, "7  보내기", ORANGE, [150, 151], "→ arm_target"),
-], [("A", "B", "move_[ ]", BLUE), ("E", "C", "target_ (처음)", CYAN), ("F", "G", "flex_cmd_ · roll_cmd_", BLUE),
-    ("E", "G", "actual_low_", CYAN), ("B", "C", "d", ORANGE), ("C", "G", "target_ · angles_", ORANGE),
-    ("G", "D", "angles_", ORANGE)],
+], [("A", "B", "move_[ ]\n받은 이동 방향", BLUE), ("E", "C", "target_\n지금 손 위치 (처음 한 번)", CYAN),
+    ("F", "G", "flex_cmd_ · roll_cmd_\n손목·회전 목표 각도", BLUE), ("E", "G", "actual_low_\n실제 그리퍼 끝 높이", CYAN),
+    ("B", "C", "d\n이번 이동량", ORANGE), ("C", "G", "target_ · angles_\n목표 위치 · 각도", ORANGE),
+    ("G", "D", "angles_\n목표 각도 (몸통·어깨·팔꿈치)", ORANGE)],
     ["move_", "m.x", "m.y", "m.z", "v", "d", "cand", "sol", "target_", "angles_", "arm", "p", "cur",
      "flex_cmd_", "roll_cmd_", "actual_low_", "cmd_low", "floor_z_", "up"],
     [("m", "받은 메시지"), ("move_", "받은 이동 방향"), ("m.x", "받은 x"), ("m.y", "받은 y"), ("m.z", "받은 z"), ("v", "이동 방향"),
@@ -227,8 +294,8 @@ draw("wrist", T + "wrist_node.cpp", "③ 손목 (wrist_node.cpp) — 코드 속 
                                     "Float64:  data = 숫자 하나"], ""),
     ("W4", 1, "4  시계 0.02초 — 손목 각도 계산", ORANGE, [84, (88, 96)], ""),
     ("W5", 1, "5  보내기", ORANGE, [(100, 101)], "→ wrist_flex_target"),
-], [("W1", "W4", "tilt_dir_ · hold_", BLUE), ("W2", "W4", "arm_sum_", BLUE), ("W3", "W4", "tilt_ · flex_", CYAN),
-    ("W4", "W5", "flex_", ORANGE)],
+], [("W1", "W4", "tilt_dir_ · hold_\n기울기 방향 · 유지", BLUE), ("W2", "W4", "arm_sum_\n어깨 + 팔꿈치", BLUE),
+    ("W3", "W4", "tilt_ · flex_\n시작 기울기 · 손목", CYAN), ("W4", "W5", "flex_\n손목 각도", ORANGE)],
     ["tilt_dir_", "hold_", "tilt_", "flex_", "arm_sum_", "step", "m.data", "lift", "elbow", "flex", "m"],
     [("m", "받은 메시지"), ("tilt_dir_", "기울기 방향 (+1/0/-1)"), ("hold_", "기울기 유지 ON/OFF"),
      ("arm_sum_", "어깨 + 팔꿈치 각도"), ("lift", "현재 어깨 각"), ("elbow", "현재 팔꿈치 각"), ("flex", "현재 손목 각"), ("m.data", "받은 값"),
@@ -242,8 +309,8 @@ draw("direct", T + "direct_node.cpp", "③ 회전·그리퍼 (direct_node.cpp) �
     ("S2", -1, "모양: 메시지", PURPLE, ["Int8:  data = -1 / 0 / +1", "Float64:  data = 숫자 하나"], ""),
     ("D4", 1, "4  시계 0.02초 — 값 += 방향 × 속도", ORANGE, [(57, 58), (60, 61)], ""),
     ("D5", 1, "5  보내기", ORANGE, [(64, 67)], "→ roll_target · gripper_target"),
-], [("D1", "D4", "roll_dir_", BLUE), ("D2", "D4", "gripper_dir_", BLUE), ("D3", "D4", "roll_ · gripper_", CYAN),
-    ("D4", "D5", "roll_ · gripper_", ORANGE)],
+], [("D1", "D4", "roll_dir_\n회전 방향", BLUE), ("D2", "D4", "gripper_dir_\n그리퍼 방향", BLUE),
+    ("D3", "D4", "roll_ · gripper_\n시작 값", CYAN), ("D4", "D5", "roll_ · gripper_\n회전 각도 · 그리퍼", ORANGE)],
     ["roll_dir_", "gripper_dir_", "roll_", "gripper_", "m.data", "m"],
     [("m", "받은 메시지"), ("m.data", "받은 값"), ("roll_dir_", "회전 방향 (+1/0/-1)"), ("gripper_dir_", "그리퍼 방향 (+1/0/-1)"),
      ("roll_", "회전 목표 각도"), ("gripper_", "그리퍼 목표 (0~100)")])
@@ -256,7 +323,8 @@ draw("merge", T + "merge_node.cpp", "④ 통합·안전 (merge_node.cpp) — 코
     ("S2", -1, "모양: 메시지", PURPLE, [JS, "Float64:  data = 숫자 하나"], ""),
     ("M3", 1, "3  시계 0.02초 — 한계 자르기, 속도 제한", ORANGE, [57, 62, (71, 72)], ""),
     ("M4", 1, "4  보내기 (관절 6개)", ORANGE, [(78, 79)], "→ joint_command"),
-], [("M1", "M3", "desired_ · got_", BLUE), ("M2", "M3", "desired_ · got_", BLUE), ("M3", "M4", "command_", ORANGE)],
+], [("M1", "M3", "desired_ · got_\n받은 목표 · 받았나", BLUE), ("M2", "M3", "desired_ · got_\n받은 목표 · 받았나", BLUE),
+    ("M3", "M4", "command_\n보낼 명령 6개", ORANGE)],
     ["desired_", "got_", "target", "command_", "m", "m.data"],
     [("m", "받은 메시지"), ("desired_", "받은 목표 6개"), ("got_", "4종류 다 받았나"), ("m.data", "받은 값"),
      ("target", "한계 안으로 자른 목표"), ("command_", "보낼 명령 6개 (속도 제한)")])
@@ -264,13 +332,14 @@ draw("merge", T + "merge_node.cpp", "④ 통합·안전 (merge_node.cpp) — 코
 draw("driver", "so101_driver/so101_driver/driver_node.py", "⑤ 드라이버 (driver_node.py) — 코드 속 데이터 흐름", [
     ("R1", 0, "1  관절 명령 받기 (콜백)", BLUE, [(125, 127)], "← joint_command"),
     ("R5", 0, "변환식: 모터 각 ↔ 계산용 각", "#6b7280", [110, (118, 119)], ""),
-    ("S1", -1, "모양: 데이터", PURPLE, [JS, "command, position:  숫자 6개 목록 [몸통, 어깨, 팔꿈치, 손목, 회전, 그리퍼]",
+    ("S1", -1, "모양: 데이터", PURPLE, [JS, "command, position:  숫자 6개 [몸통·어깨·팔꿈치·손목·회전·그리퍼]",
                                     "obs, last_deg:  {'shoulder_pan': 도, ...}  (LeRobot)"], ""),
     ("R2", 1, "2  시계 — 가상 모드: 명령 = 현재 각도", ORANGE, [(132, 134)], ""),
     ("R3", 1, "3  시계 — 실제 모드: 모터 읽기·쓰기", ORANGE, [(136, 140)], "↔ 모터 (LeRobot, USB)"),
     ("R4", 1, "4  보내기 (피드백)", ORANGE, [(148, 149)], "→ joint_states"),
-], [("R1", "R2", "command", BLUE), ("R1", "R3", "command", BLUE), ("R5", "R3", "to_model · to_motor", "#6b7280"),
-    ("R2", "R4", "position", ORANGE), ("R3", "R4", "position", ORANGE)],
+], [("R1", "R2", "command\n받은 관절 명령", BLUE), ("R1", "R3", "command\n받은 관절 명령", BLUE),
+    ("R5", "R3", "to_model · to_motor\n각도 변환", "#6b7280"),
+    ("R2", "R4", "position\n지금 각도", ORANGE), ("R3", "R4", "position\n지금 각도", ORANGE)],
     ["command", "self.command", "position", "obs", "self.last_deg", "deg", "model", "out", "action", "msg"],
     [("command", "받은 관절 명령 6개"), ("position", "지금 관절 각도 6개"), ("obs", "모터에서 읽은 값"),
      ("last_deg", "모터 각도 (도)"),
@@ -285,7 +354,7 @@ draw("viz", T + "viz_node.cpp", "⑥ 모니터링 (viz_node.cpp) — 코드 속 
                                     "Marker:  도형 하나 (선 / 공 / 글자),  MarkerArray:  도형 목록"], ""),
     ("V2", 1, "2  팔 모양 점 6개 → 도형", ORANGE, [45, (56, 61), 68], ""),
     ("V3", 1, "3  보내기", ORANGE, [(76, 77)], "→ arm_markers → RViz"),
-], [("V1", "V2", "a · flex · gripper", CYAN), ("V2", "V3", "links · joints · text", ORANGE)],
+], [("V1", "V2", "a · flex · gripper\n현재 각도", CYAN), ("V2", "V3", "links · joints · text\n선·공·글자 도형", ORANGE)],
     ["a", "flex", "gripper", "chain", "p", "links", "joints", "text", "arr", "m"],
     [("m", "받은 메시지"), ("a", "몸통·어깨·팔꿈치 각도"), ("flex", "손목 각도"), ("gripper", "그리퍼 열림"),
      ("chain", "팔 모양 점 6개"), ("p", "점 하나"), ("links", "선 도형 (팔)"), ("joints", "공 도형 (관절)"),
