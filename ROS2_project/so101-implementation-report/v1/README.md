@@ -28,39 +28,30 @@
 
 ![keyboard_node](images/block_keyboard.png)
 
-**1 키 읽기** — `read_keys()`
+| 단계 | 들어오는 데이터 | 나가는 데이터 |
+|---|---|---|
+| 1 키 읽기 | 키보드 | 키 상태 (키마다 눌림 / 안 눌림) |
+| 2 방향으로 | 키 상태 | 방향 명령 (+1 / 0 / -1) |
+| 3 보내기 | 방향 명령 | 토픽 4개 → 다른 노드 |
+| 4 끝날 때 | — | 전부 0 (정지) |
+
+**1 → 2 → 3 흐름** — `run()`
 ```cpp
-if (!k.focused) {
-  return k;                    // 키 입력 창이 선택 안 됨 → 전부 "안 눌림" → 로봇 정지
+while (rclcpp::ok() && !glfwWindowShouldClose(win)) {   // 창이 닫힐 때까지 1초에 50번
+  const KeyState k = read_keys(win);     // 1  키보드 → 키 상태
+  const Commands c = interpret(k);       // 2  키 상태 → 방향 명령
+  publish(c);                            // 3  방향 명령 → 토픽
+  rate.sleep();
 }
-k.w = down(GLFW_KEY_W);        // W 키 눌림(true) / 안 눌림(false)
-k.s = down(GLFW_KEY_S);        // ... 키마다 같은 방식
+publish(Commands{});                     // 4  전부 0 → 정지
 ```
 
-**2 방향으로** — `axis()`
+**3 어디로 보내나** — 생성자
 ```cpp
-int axis(bool plus, bool minus) {return (plus ? 1 : 0) - (minus ? 1 : 0);}
-//                                       W만 → 1-0 = +1,  S만 → 0-1 = -1,  둘 다·없음 → 0
-c.move_x = axis(k.w, k.s);       // 앞 / 뒤
-c.move_y = axis(k.a, k.d);       // 왼쪽 / 오른쪽
-c.move_z = axis(k.up, k.down);   // 위 / 아래
-```
-
-**3 보내기** — `publish()`
-```cpp
-move.x = c.move_x;  move.y = c.move_y;  move.z = c.move_z;
-move_pub_->publish(move);        // 이동 방향 토픽으로 보냄 (기울기·회전·그리퍼도 같은 방식)
-```
-
-**1 → 2 → 3 반복, 4 끝날 때 정지** — `run()`
-```cpp
-while (rclcpp::ok() && !glfwWindowShouldClose(win)) {   // 창이 닫힐 때까지
-  const KeyState k = read_keys(win);                     // 1
-  const Commands c = interpret(k);                       // 2
-  publish(c);                                            // 3
-  rate.sleep();                                          // 0.02초 쉬기 → 1초에 50번
-}
-publish(Commands{});                                     // 4  전부 0 = 정지 명령
+move_pub_    = create_publisher<Vector3>("move_cmd", 10);        // 이동 방향 → ② 위치 제어
+tilt_pub_    = create_publisher<Int8MultiArray>("tilt_cmd", 10); // 기울기   → ③ 손목
+roll_pub_    = create_publisher<Int8>("roll_cmd", 10);           // 손목 회전 → ③ 손목 회전·그리퍼
+gripper_pub_ = create_publisher<Int8>("gripper_cmd", 10);        // 그리퍼   → ③ 손목 회전·그리퍼
 ```
 
 ---
