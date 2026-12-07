@@ -20,9 +20,9 @@
 
 ## 비교 영상 (4배속, 전체)
 
-▶ [**compare.mp4**](videos/compare.mp4) · [A만](videos/A_ours.mp4) · [B만](videos/B_per_joint.mp4)
+원본 mp4: [비교](videos/compare.mp4) · [A](videos/A_ours.mp4) · [B](videos/B_per_joint.mp4)
 
-![비교 화면](images/compare_frame.png)
+![비교 영상](images/compare.gif)
 
 - 노란 키 = 누르는 중
 - 시간 = 첫 키 → 성공
